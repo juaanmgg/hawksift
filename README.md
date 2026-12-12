@@ -214,7 +214,7 @@ With `phi4-mini` on CPU (i7-13700H, no GPU) each answer takes about 7 s; on a VP
 2 vCPUs it will be quite a bit slower, but the analysis does not block monitoring.
 `qwen3:8b` reasons before answering and takes about 15 s per call even on an RTX 4070.
 
-Every provider except `groq` uses the same adapter: `POST /chat/completions` with a JSON
+Every provider, Groq included, uses the same adapter: `POST /chat/completions` with a JSON
 schema `response_format`, and the response is validated with Pydantic. If the URL is not on
 this machine, the log warns that the evidence will be sent to it.
 

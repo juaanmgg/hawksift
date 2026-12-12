@@ -136,7 +136,7 @@ def test_cli_exits_with_an_error_when_the_journal_is_unavailable() -> None:
         patch("hawksift.cli.DatabaseManager"),
         patch("hawksift.cli.UfwAdapter"),
         patch("hawksift.cli.HTTPXGeoIPAdapter"),
-        patch("hawksift.providers.GroqThreatDetector"),
+        patch("hawksift.providers.OpenAICompatibleDetector"),
         patch("hawksift.cli.SOCAnalyzer"),
         patch("hawksift.cli.RollbackWorker") as worker_class,
         patch("hawksift.cli.JournalTailer", return_value=tailer),

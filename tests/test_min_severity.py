@@ -131,7 +131,7 @@ def test_cli_passes_min_severity_to_analyzer() -> None:
         patch("hawksift.cli.DatabaseManager"),
         patch("hawksift.cli.UfwAdapter"),
         patch("hawksift.cli.HTTPXGeoIPAdapter"),
-        patch("hawksift.providers.GroqThreatDetector"),
+        patch("hawksift.providers.OpenAICompatibleDetector"),
         patch("hawksift.cli.SOCAnalyzer") as analyzer_class,
         patch("hawksift.cli.RollbackWorker"),
         patch("hawksift.cli.LogTailer", return_value=tailer),

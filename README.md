@@ -15,6 +15,40 @@
 
 Log analyzer for a SOC that detects suspicious patterns, asks an LLM to classify threats and runs firewall responses with automatic TTL-based rollback.
 
+## Quickstart
+
+Try it without a server: generate a day of synthetic attacks and see what HawkSift would
+have blocked (nothing leaves your machine):
+
+```bash
+pipx run hawksift evaluate --seed 42
+```
+
+Protect a Linux server (Debian, Ubuntu, RHEL...) as a systemd service. It starts in
+simulation mode: it reports and records, but does not touch the firewall until you add
+`--auto-block`:
+
+```bash
+sudo apt install python3-venv            # Debian/Ubuntu, if missing
+sudo python3 -m venv /opt/hawksift
+sudo /opt/hawksift/bin/pip install hawksift
+sudo /opt/hawksift/bin/hawksift --journal --journal-unit ssh --dry-run   # Ctrl+C to stop
+
+sudo curl -fsSLo /etc/systemd/system/hawksift.service \
+  https://raw.githubusercontent.com/juaanmgg/hawksift/main/packaging/systemd/hawksift.service
+sudo mkdir -p /etc/hawksift && echo "203.0.113.10  # my office IP" | sudo tee /etc/hawksift/whitelist.txt
+sudo systemctl daemon-reload
+sudo systemctl enable --now hawksift
+journalctl -u hawksift -f                # what it detects, and why
+```
+
+The unit ([packaging/systemd/hawksift.service](packaging/systemd/hawksift.service)) reads
+the `ssh` unit of the journal (`sshd` on RHEL, Fedora and Arch), keeps its database in
+`/var/lib/hawksift` and its whitelist in `/etc/hawksift`. Edit `ExecStart` to add
+`--auto-block`, a `--min-severity` or an LLM (`--llm ollama:phi4-mini`), then
+`sudo systemctl daemon-reload && sudo systemctl restart hawksift`. Put your own IPs in the
+whitelist before enabling `--auto-block`.
+
 ---
 
 ## Architecture

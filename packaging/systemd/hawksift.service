@@ -1,0 +1,33 @@
+# HawkSift as a systemd service. Install it with the README's Quickstart.
+#
+# It starts in simulation mode: it detects, explains and records, but does not touch
+# the firewall. Once you trust what it reports (journalctl -u hawksift), add
+# --auto-block to ExecStart and run: systemctl daemon-reload && systemctl restart hawksift
+#
+# The SSH unit is "ssh" on Debian and Ubuntu and "sshd" on RHEL, Fedora and Arch.
+# Protected IPs and ranges go in /etc/hawksift/whitelist.txt, one per line.
+
+[Unit]
+Description=HawkSift: explains and contains attacks seen in the server's logs
+Documentation=https://github.com/juaanmgg/hawksift
+After=network-online.target systemd-journald.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/hawksift/bin/hawksift --journal --journal-unit ssh --db /var/lib/hawksift/threat_intel.db --whitelist /etc/hawksift/whitelist.txt
+# Root is needed to read the whole journal and, with --auto-block, to run ufw.
+User=root
+StateDirectory=hawksift
+ConfigurationDirectory=hawksift
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+# With --llm groq (or another remote provider), put the key in /etc/hawksift/env
+# (chmod 600) as GROQ_API_KEY=... and uncomment:
+# EnvironmentFile=/etc/hawksift/env
+
+[Install]
+WantedBy=multi-user.target

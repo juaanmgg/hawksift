@@ -65,6 +65,16 @@ project uses [semantic versioning](https://semver.org/).
   hawksift`), as a Docker image at `ghcr.io/juaanmgg/hawksift` and as a GitHub release
   with this CHANGELOG's section. The package now carries its description, README, license,
   classifiers and links for PyPI, and CI checks that it builds (`twine check --strict`).
+- `--journal` follows the systemd journal (`journalctl --follow`) instead of a file, for
+  Debian 12 and other systems that no longer write `/var/log/auth.log`. `--journal-unit`
+  (repeatable) limits it to some units. `--log` and `--journal` are mutually exclusive and
+  one of them is required. If `journalctl` cannot start or stops, HawkSift logs why and
+  exits with code 1.
+
+  ```bash
+  sudo hawksift --journal --journal-unit ssh
+  ```
+
 - `scripts/e2e_wsl.ps1`: the E2E test with a real UFW on Windows, in a disposable WSL2
   distro (`hawksift-e2e`), with the same cases as `scripts/e2e_vm.sh`.
 

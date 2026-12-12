@@ -74,6 +74,10 @@ project uses [semantic versioning](https://semver.org/).
   `--long-window-hours` (6), `--slow-threshold` (10) and `--campaign-min-ips` (10). In the
   benchmark (seed 42, heuristic engine) recall goes from 9 % to 100 % with no new false
   positives.
+- Releases are published automatically from a `vX.Y.Z` tag: on PyPI (`pipx install
+  hawksift`), as a Docker image at `ghcr.io/juaanmgg/hawksift` and as a GitHub release
+  with this CHANGELOG's section. The package now carries its description, README, license,
+  classifiers and links for PyPI, and CI checks that it builds (`twine check --strict`).
 - `--journal` follows the systemd journal (`journalctl --follow`) instead of a file, for
   Debian 12 and other systems that no longer write `/var/log/auth.log`. `--journal-unit`
   (repeatable) limits it to some units. `--log` and `--journal` are mutually exclusive and

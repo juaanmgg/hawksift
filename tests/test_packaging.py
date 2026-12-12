@@ -169,3 +169,26 @@ def test_e2e_vm_script_is_documented() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "## E2E test in a VM" in readme
     assert "scripts/e2e_vm.sh" in readme
+
+
+def test_pyproject_has_the_metadata_pypi_shows() -> None:
+    # tomllib only exists from Python 3.11 and CI also runs 3.10.
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+    assert re.search(r'^readme = "README.md"$', pyproject, re.MULTILINE)
+    assert re.search(r'^license = "MIT"$', pyproject, re.MULTILINE)
+    assert re.search(r'^description = ".+"$', pyproject, re.MULTILINE)
+    for url in ("Homepage", "Changelog", "Issues"):
+        assert re.search(rf"^{url} = ", pyproject, re.MULTILINE), url
+    assert '"Programming Language :: Python :: 3.10"' in pyproject
+
+
+def test_release_workflow_uses_trusted_publishing_and_checks_the_tag() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+    assert "tags:" in workflow and '"v*"' in workflow
+    assert "id-token: write" in workflow
+    assert "pypa/gh-action-pypi-publish" in workflow
+    assert "secrets.PYPI" not in workflow, "Trusted Publishing needs no PyPI token"
+    assert "ghcr.io" in workflow
+    assert "does not match" in workflow, "the tag must be checked against pyproject"

@@ -44,6 +44,11 @@ anything: Juan does that after the merge.
    ```bash
    git tag -a v0.X.Y -m "v0.X.Y" && git push origin v0.X.Y
    ```
+   The tag starts `.github/workflows/release.yml`: it checks that the tag matches
+   `pyproject.toml` and that the CHANGELOG has the section, then publishes on PyPI
+   (Trusted Publishing, environment `pypi`), pushes `ghcr.io/juaanmgg/hawksift:0.X.Y` and
+   `:latest` and creates the GitHub release with the CHANGELOG section. A PyPI version
+   cannot be re-uploaded: if something is wrong after publishing, release 0.X.Y+1.
 
 ## Mistakes already made
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hawksift"
-version = "0.3.0"
+version = "0.4.0"
 description = "Explains and contains the attacks on your Linux server's logs, with a local heuristic engine or the LLM you choose."
 readme = "README.md"
 license = "MIT"

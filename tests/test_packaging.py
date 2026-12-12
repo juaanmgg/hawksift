@@ -60,7 +60,7 @@ def test_old_package_name_is_gone_and_rename_is_documented() -> None:
     assert importlib.util.find_spec("ai_soc") is None
     assert 'name = "hawksift"' in pyproject
     assert 'hawksift = "hawksift.cli:main"' in pyproject
-    breaking = _changelog_section("⚠️ Breaking changes", "Unreleased")
+    breaking = _changelog_section("⚠️ Breaking changes", "0.4.0")
     assert "python -m ai_soc.cli" in breaking
     assert "hawksift" in breaking
 
@@ -84,12 +84,15 @@ def test_unused_legacy_dependencies_are_dropped() -> None:
     assert "langchain-groq" not in dependencies
 
 
-def test_version_is_0_3_0_and_has_its_changelog_section() -> None:
+def test_version_is_0_4_0_and_has_its_changelog_section() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
-    assert re.search(r'^version = "0\.3\.0"$', pyproject, re.MULTILINE)
-    assert "## [0.3.0]" in changelog
+    assert re.search(r'^version = "0\.4\.0"$', pyproject, re.MULTILINE)
+    assert "## [0.4.0]" in changelog
+    # release.yml extracts the notes from the version's section: Unreleased stays empty.
+    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    assert unreleased.strip() == ""
 
 
 def test_changelog_keeps_the_0_2_0_breaking_change() -> None:

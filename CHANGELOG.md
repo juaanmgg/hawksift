@@ -6,6 +6,8 @@ project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0]
+
 ### ⚠️ Breaking changes
 
 - **The default analyzer is now the heuristic engine** (`--llm heuristic`), not Groq.

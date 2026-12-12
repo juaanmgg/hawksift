@@ -12,6 +12,7 @@ from typing import NoReturn, cast
 from hawksift.adapters.database import DatabaseManager
 from hawksift.adapters.firewall import NetshAdapter, UfwAdapter
 from hawksift.adapters.geo import HTTPXGeoIPAdapter
+from hawksift.adapters.journal import JournalTailer, JournalUnavailableError
 from hawksift.bench import generate_dataset, write_dataset
 from hawksift.bench.evaluation import (
     ReplaySettings,
@@ -165,7 +166,8 @@ def build_correlator(args: argparse.Namespace) -> LongTermCorrelator:
 SUBCOMMANDS_EPILOG = (
     "Other subcommands: 'generate' creates labeled synthetic scenarios for the benchmark "
     "and 'evaluate' measures detection on them (python -m hawksift.cli <subcommand> "
-    "--help). Without a subcommand, or with 'watch', it monitors the log given with --log."
+    "--help). Without a subcommand, or with 'watch', it monitors the log given with --log "
+    "or the systemd journal with --journal."
 )
 
 
@@ -175,7 +177,20 @@ def build_parser() -> argparse.ArgumentParser:
         description="Modular SOC log analyzer",
         epilog=SUBCOMMANDS_EPILOG,
     )
-    parser.add_argument("--log", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--log", help="log file to follow (auth.log, access.log...)")
+    source.add_argument(
+        "--journal",
+        action="store_true",
+        help="follow the systemd journal with journalctl instead of a file",
+    )
+    parser.add_argument(
+        "--journal-unit",
+        action="append",
+        default=[],
+        metavar="UNIT",
+        help="with --journal, only read this systemd unit (repeatable, e.g. ssh)",
+    )
     parser.add_argument(
         "--llm",
         type=parse_llm_spec,
@@ -205,6 +220,13 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json-logs", action="store_true")
     return parser
+
+
+def build_tailer(args: argparse.Namespace) -> LogTailer | JournalTailer:
+    """Line source chosen on the command line: a file or the systemd journal."""
+    if args.journal:
+        return JournalTailer(units=args.journal_unit)
+    return LogTailer(args.log)
 
 
 def resolve_cooldown(args: argparse.Namespace) -> int:
@@ -373,7 +395,10 @@ def main(argv: list[str] | None = None) -> int:
 
 def watch_main(argv: list[str]) -> int:
     """Monitors a log, analyzes the window and applies the configured response."""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.journal_unit and not args.journal:
+        parser.error("--journal-unit requires --journal")
     setup_logging(json_format=args.json_logs)
     detector = build_detector(args.llm, _credentials(args))
 
@@ -399,7 +424,7 @@ def watch_main(argv: list[str]) -> int:
         database, args.threshold, resolve_cooldown(args), whitelist=whitelist
     )
     rollback = RollbackWorker(database, firewall)
-    tailer = LogTailer(args.log)
+    tailer = build_tailer(args)
     correlator = build_correlator(args)
     monitor = WindowMonitor(
         lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator),
@@ -407,19 +432,24 @@ def watch_main(argv: list[str]) -> int:
     )
     rollback.start()
     previous_handlers = install_signal_handlers(rollback)
-    LOGGER.info("Monitoring log file", extra={"path": args.log})
+    if args.log:
+        LOGGER.info("Monitoring log file", extra={"path": args.log})
+    exit_code = 0
     try:
         for line in tailer.follow(on_idle=monitor.tick):
             correlator.observe(line)
             monitor.add_line(line)
     except (GracefulShutdown, KeyboardInterrupt):
         LOGGER.info("SOC stopped")
+    except JournalUnavailableError as error:
+        LOGGER.error("Cannot read the systemd journal: %s", error)
+        exit_code = 1
     finally:
         rollback.stop()
         restore_signal_handlers(previous_handlers)
         geoip.close()
         close_detector(detector)
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

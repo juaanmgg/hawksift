@@ -61,6 +61,16 @@ project uses [semantic versioning](https://semver.org/).
   `--long-window-hours` (6), `--slow-threshold` (10) and `--campaign-min-ips` (10). In the
   benchmark (seed 42, heuristic engine) recall goes from 9 % to 100 % with no new false
   positives.
+- `--journal` follows the systemd journal (`journalctl --follow`) instead of a file, for
+  Debian 12 and other systems that no longer write `/var/log/auth.log`. `--journal-unit`
+  (repeatable) limits it to some units. `--log` and `--journal` are mutually exclusive and
+  one of them is required. If `journalctl` cannot start or stops, HawkSift logs why and
+  exits with code 1.
+
+  ```bash
+  sudo hawksift --journal --journal-unit ssh
+  ```
+
 - `scripts/e2e_wsl.ps1`: the E2E test with a real UFW on Windows, in a disposable WSL2
   distro (`hawksift-e2e`), with the same cases as `scripts/e2e_vm.sh`.
 

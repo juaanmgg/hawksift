@@ -102,6 +102,14 @@ python -m hawksift.cli \
   --whitelist whitelist.txt
 ```
 
+On systems without `/var/log/auth.log` (Debian 12 and later, among others) SSH failures
+only reach the systemd journal. Follow it with `--journal` instead of `--log`; the user
+needs to read the journal (root or the `systemd-journal` group):
+
+```bash
+python -m hawksift.cli --journal --journal-unit ssh   # the unit is sshd on RHEL/Fedora
+```
+
 For safety, the program runs in simulation mode by default. To allow firewall changes you
 must explicitly add `--auto-block`:
 
@@ -119,6 +127,9 @@ python -m hawksift.cli --log /var/log/auth.log --auto-block
 Arguments:
 
 - `--log`: path of the log file to monitor.
+- `--journal`: follow the systemd journal with `journalctl` instead of a file (mutually
+  exclusive with `--log`).
+- `--journal-unit`: with `--journal`, only read this systemd unit; repeatable.
 - `--threshold`: minimum number of events per IP before asking the LLM (default: `3`).
 - `--window-seconds`: time window in which events are counted (default: `60`).
 - `--cooldown-seconds`: how long an IP already sent to the analyzer is not sent again,

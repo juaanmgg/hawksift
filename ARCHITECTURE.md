@@ -30,6 +30,7 @@ src/hawksift/
 ├── adapters/
 │   ├── database.py
 │   ├── geo.py
+│   ├── journal.py
 │   ├── llm.py
 │   ├── openai_compat.py
 │   └── firewall/{base,ufw,netsh}.py
@@ -52,7 +53,8 @@ src/hawksift/
 
 - **Domain** (`src/hawksift/domain`): threat contracts and validation; knows nothing about
   infrastructure.
-- **Adapters** (`src/hawksift/adapters`): SQLite and firewall commands, isolating external
+- **Adapters** (`src/hawksift/adapters`): SQLite, firewall commands and `JournalTailer`
+  (`journalctl --follow`, an alternative line source to `LogTailer`), isolating external
   effects.
 - **Services** (`src/hawksift/services`): `SOCAnalyzer` coordinates sanitization
   (`LogSanitizer`), structured detection (`GroqThreatDetector`) and

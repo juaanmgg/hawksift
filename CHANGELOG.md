@@ -78,6 +78,9 @@ project uses [semantic versioning](https://semver.org/).
   hawksift`), as a Docker image at `ghcr.io/juaanmgg/hawksift` and as a GitHub release
   with this CHANGELOG's section. The package now carries its description, README, license,
   classifiers and links for PyPI, and CI checks that it builds (`twine check --strict`).
+- Example systemd unit, `packaging/systemd/hawksift.service`, and a Quickstart in the
+  README: install in `/opt/hawksift`, follow the `ssh` journal unit in simulation mode,
+  database in `/var/lib/hawksift` and whitelist in `/etc/hawksift`.
 - `--journal` follows the systemd journal (`journalctl --follow`) instead of a file, for
   Debian 12 and other systems that no longer write `/var/log/auth.log`. `--journal-unit`
   (repeatable) limits it to some units. `--log` and `--journal` are mutually exclusive and

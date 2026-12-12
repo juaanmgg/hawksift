@@ -194,8 +194,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--llm",
         type=parse_llm_spec,
-        default=LLMSpec("groq"),
-        help=f"{LLM_HELP} (default: groq)",
+        default=LLMSpec("heuristic"),
+        help=f"{LLM_HELP} (default: heuristic, no network)",
     )
     _add_llm_options(parser)
     parser.add_argument("--whitelist", default="whitelist.txt")

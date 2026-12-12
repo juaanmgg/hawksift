@@ -25,7 +25,7 @@ The project uses an explicit sequential pipeline, not a multi-agent architecture
 flowchart LR
     A[Log file] --> B[Collect and group by IP]
     B --> C[Filter by threshold]
-    C --> D[Analyze with Groq<br/>openai/gpt-oss-20b]
+    C --> D[Classify<br/>heuristic engine or LLM]
     D --> E[Check whitelist]
     E --> F[Block IP]
     F --> G[(SQLite)]
@@ -40,7 +40,9 @@ Keeping collection, analysis and execution separate makes the flow easy to test 
 
 - Monitoring of syslog, SSH, Apache and Nginx logs (including 403/404 in access logs),
   with IPv4 and IPv6.
-- Structured classification with Groq and `openai/gpt-oss-20b`.
+- Classification with a local heuristic engine by default, or with an LLM of your choice
+  (Ollama, LM Studio, Groq, OpenRouter or any OpenAI-compatible server) with structured
+  output.
 - Blocking with `netsh` on Windows or `ufw` on Linux.
 - Whitelist to avoid accidental blocks.
 - Threat and expiry persistence in SQLite.
@@ -58,9 +60,10 @@ Keeping collection, analysis and execution separate makes the flow easy to test 
 ## Requirements
 
 - Python 3.10 or later.
-- An analyzer: a `GROQ_API_KEY` (the default option), a local OpenAI-compatible server
-  such as [Ollama](https://ollama.com) or LM Studio, or another provider (see
-  [Choosing the LLM](#choosing-the-llm)). With `--llm heuristic` you need none of them.
+- Nothing else to start: by default HawkSift uses its heuristic engine, with no LLM, no
+  key and no network. Optionally, an LLM: a local OpenAI-compatible server such as
+  [Ollama](https://ollama.com) or LM Studio, or a remote provider such as Groq (see
+  [Choosing the LLM](#choosing-the-llm)).
 - Enough permissions to modify the firewall.
 
 ---
@@ -75,7 +78,7 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-Set the key:
+Only if you use Groq (`--llm groq`), set its key:
 
 ```bash
 export GROQ_API_KEY="YOUR_API_KEY"
@@ -144,7 +147,7 @@ Arguments:
 - `--ban-time`: block duration in hours (default: `24`).
 - `--whitelist`: file of exempt IPs (default: `whitelist.txt`).
 - `--db`: path of the SQLite database (default: `threat_intel.db`).
-- `--llm`: analyzer, as `provider[:model]` (default: `groq`). See
+- `--llm`: analyzer, as `provider[:model]` (default: `heuristic`). See
   [Choosing the LLM](#choosing-the-llm).
 - `--groq-key`: Groq key; if not given, `GROQ_API_KEY` is used. Only needed with
   `--llm groq`.
@@ -186,12 +189,12 @@ heuristic engine decides, as always.
 
 | `--llm` | What it uses | Do logs leave the machine? |
 | --- | --- | --- |
-| `groq` (default) or `groq:<model>` | Groq; default model `openai/gpt-oss-20b` | Yes, sanitized |
+| `heuristic` (default) | Only the heuristic engine, no LLM | No |
+| `groq` or `groq:<model>` | Groq; default model `openai/gpt-oss-20b` | Yes, sanitized |
 | `ollama:<model>` | Ollama at `http://localhost:11434/v1` | No |
 | `lmstudio:<model>` | LM Studio at `http://localhost:1234/v1` | No |
 | `openrouter:<model>` | OpenRouter (`OPENROUTER_API_KEY` or `--llm-key`) | Yes, sanitized |
 | `custom:<model>` | Any OpenAI-compatible server at `--llm-url` (vLLM, llama.cpp…) | Depends on the URL |
-| `heuristic` | Only the heuristic engine, no LLM | No |
 
 ```bash
 ollama pull qwen3:8b
@@ -237,11 +240,11 @@ cp whitelist.example.txt whitelist.txt   # edit it with your IPs and ranges
 mkdir -p data
 ```
 
-Run the analyzer passing the key without baking it into the image:
+Run the analyzer (with `--llm groq`, also pass `-e GROQ_API_KEY=...`; never bake the key
+into the image):
 
 ```bash
 docker run --cap-drop=ALL --cap-add=NET_ADMIN --network host \
-  -e GROQ_API_KEY="YOUR_API_KEY" \
   -v /var/log/auth.log:/app/auth.log:ro \
   -v "$(pwd)/whitelist.txt:/app/whitelist.txt:ro" \
   -v "$(pwd)/data:/app/data" \

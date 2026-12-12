@@ -40,12 +40,13 @@ def test_cli_rejects_non_positive_values(argument: str) -> None:
         cli.build_parser().parse_args(["--log", "auth.log", argument, "0"])
 
 
-def test_cli_json_logs_configures_structured_logging() -> None:
+def test_cli_json_logs_configures_structured_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     with (
         patch("hawksift.cli.setup_logging") as setup_logging,
         pytest.raises(SystemExit, match="GROQ_API_KEY is missing"),
     ):
-        cli.main(["--log", "auth.log", "--json-logs"])
+        cli.main(["--log", "auth.log", "--json-logs", "--llm", "groq"])
 
     setup_logging.assert_called_once_with(json_format=True)
 

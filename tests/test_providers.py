@@ -258,8 +258,33 @@ def test_watch_with_heuristic_needs_no_groq_key(monkeypatch: pytest.MonkeyPatch)
     assert analyzer_class.call_args.args[0] is None
 
 
-def test_watch_default_is_still_groq() -> None:
-    assert cli.build_parser().parse_args(["--log", "a"]).llm == LLMSpec("groq")
+def test_watch_default_is_the_heuristic_engine() -> None:
+    """Without --llm nothing leaves the machine and no key is needed."""
+    assert cli.build_parser().parse_args(["--log", "a"]).llm == LLMSpec("heuristic")
+
+
+def test_watch_without_llm_or_key_starts_with_the_heuristic_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    tailer = MagicMock()
+    tailer.follow.side_effect = cli.GracefulShutdown
+    with (
+        patch("hawksift.cli.setup_logging"),
+        patch("hawksift.cli.DatabaseManager"),
+        patch("hawksift.cli.UfwAdapter"),
+        patch("hawksift.cli.HTTPXGeoIPAdapter"),
+        patch("hawksift.providers.OpenAICompatibleDetector") as groq_class,
+        patch("hawksift.cli.SOCAnalyzer") as analyzer_class,
+        patch("hawksift.cli.RollbackWorker"),
+        patch("hawksift.cli.LogTailer", return_value=tailer),
+        patch("hawksift.cli.install_signal_handlers", return_value={}),
+        patch("hawksift.cli.restore_signal_handlers"),
+    ):
+        assert cli.main(["--log", "auth.log"]) == 0
+
+    groq_class.assert_not_called()
+    assert analyzer_class.call_args.args[0] is None
 
 
 def test_evaluate_compares_several_analyzers(capsys: pytest.CaptureFixture[str]) -> None:

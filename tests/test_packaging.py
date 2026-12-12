@@ -79,7 +79,9 @@ def test_unused_legacy_dependencies_are_dropped() -> None:
 
     assert "requests" not in dependencies
     assert "langchain-core" not in dependencies
-    assert "langchain-groq" in dependencies
+    # Groq goes through the OpenAI-compatible adapter: langchain pulled in langsmith and
+    # orjson, whose advisories blocked pip-audit.
+    assert "langchain-groq" not in dependencies
 
 
 def test_version_is_0_3_0_and_has_its_changelog_section() -> None:

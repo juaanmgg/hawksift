@@ -80,6 +80,13 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- `--llm groq` goes through the same OpenAI-compatible adapter as the other providers
+  (`https://api.groq.com/openai/v1`, default model `openai/gpt-oss-20b`), and the
+  `langchain-groq` dependency is gone, together with `langchain-core`, `langsmith` and
+  `orjson`. The install is lighter and `pip-audit` no longer fails on `orjson`
+  advisories that HawkSift never used. `--groq-key` and `GROQ_API_KEY` work as before; the
+  timeout is now `--llm-timeout` (60 s by default, formerly a fixed 10 s for Groq).
+
 - The whole project is now in English: README, documentation, CHANGELOG, CLI help, log
   and error messages, comments and tests. If you filtered HawkSift's logs by their
   Spanish text, update those filters. The data contract changed too: see "Breaking

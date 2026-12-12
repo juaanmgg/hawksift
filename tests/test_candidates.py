@@ -158,7 +158,7 @@ def test_cli_shares_whitelist_between_selector_and_analyzer(tmp_path) -> None:
         patch("hawksift.cli.DatabaseManager"),
         patch("hawksift.cli.UfwAdapter"),
         patch("hawksift.cli.HTTPXGeoIPAdapter"),
-        patch("hawksift.providers.GroqThreatDetector"),
+        patch("hawksift.providers.OpenAICompatibleDetector"),
         patch("hawksift.cli.SOCAnalyzer") as analyzer_class,
         patch("hawksift.cli.CandidateSelector") as selector_class,
         patch("hawksift.cli.RollbackWorker"),

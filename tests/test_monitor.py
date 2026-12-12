@@ -76,7 +76,7 @@ def test_cli_wires_idle_ticks_from_tailer_to_monitor() -> None:
         patch("hawksift.cli.DatabaseManager"),
         patch("hawksift.cli.UfwAdapter"),
         patch("hawksift.cli.HTTPXGeoIPAdapter"),
-        patch("hawksift.providers.GroqThreatDetector"),
+        patch("hawksift.providers.OpenAICompatibleDetector"),
         patch("hawksift.cli.SOCAnalyzer"),
         patch("hawksift.cli.RollbackWorker"),
         patch("hawksift.cli.LogTailer", return_value=tailer),

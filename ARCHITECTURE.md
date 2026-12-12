@@ -7,7 +7,7 @@ The entry point is `python -m hawksift.cli` (`src/hawksift/cli.py`).
 flowchart LR
     Logs[LogTailer] --> Analyzer[SOCAnalyzer]
     Analyzer --> Sanitizer[LogSanitizer]
-    Analyzer --> LLM[GroqThreatDetector]
+    Analyzer --> LLM[OpenAICompatibleDetector]
     Analyzer --> Fallback[HeuristicFallbackAnalyzer]
     Analyzer --> Domain[Domain models]
     Analyzer --> Firewall[FirewallAdapter]
@@ -57,7 +57,7 @@ src/hawksift/
   (`journalctl --follow`, an alternative line source to `LogTailer`), isolating external
   effects.
 - **Services** (`src/hawksift/services`): `SOCAnalyzer` coordinates sanitization
-  (`LogSanitizer`), structured detection (`GroqThreatDetector`) and
+  (`LogSanitizer`), structured detection (`OpenAICompatibleDetector`) and
   `HeuristicFallbackAnalyzer`; `LogTailer` and `RollbackWorker` isolate the I/O and
   rollback loops. `WindowMonitor` keeps the sliding window and triggers the analysis also
   when idle, `collector` groups suspicious lines by source IP (IPv4/IPv6),
@@ -74,9 +74,10 @@ src/hawksift/
   metrics.
 - **Ports** (`src/hawksift/domain/ports.py`): `ThreatDetector` is the contract for any LLM;
   `SOCAnalyzer` accepts `None` to use only the heuristic engine.
-- **LLM providers**: `GroqThreatDetector` (`adapters/llm.py`, langchain) and
-  `OpenAICompatibleDetector` (`adapters/openai_compat.py`, httpx) implement
-  `ThreatDetector`. `providers.py` turns `--llm provider[:model]` into one of them.
+- **LLM providers**: `OpenAICompatibleDetector` (`adapters/openai_compat.py`, httpx)
+  implements `ThreatDetector` for every provider, Groq included; `adapters/llm.py` only
+  holds the shared system prompt. `providers.py` turns `--llm provider[:model]` into a
+  URL, a model and a key.
 - **CLI** (`src/hawksift/cli.py`): wires the adapters and services together and runs the
   monitoring loop.
 

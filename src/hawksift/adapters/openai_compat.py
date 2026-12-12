@@ -61,9 +61,11 @@ class Provider:
 
     base_url: str | None
     key_env: str | None
+    default_model: str | None = None
 
 
 PROVIDERS: dict[str, Provider] = {
+    "groq": Provider("https://api.groq.com/openai/v1", "GROQ_API_KEY", "openai/gpt-oss-20b"),
     "ollama": Provider("http://localhost:11434/v1", None),
     "lmstudio": Provider("http://localhost:1234/v1", None),
     "openrouter": Provider("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),

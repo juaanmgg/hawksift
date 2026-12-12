@@ -171,16 +171,24 @@ def test_parse_llm_spec_rejects_invalid_values(value: str) -> None:
         parse_llm_spec(value)
 
 
-def test_build_detector_heuristic_and_groq() -> None:
+def test_build_detector_heuristic_and_groq(caplog: pytest.LogCaptureFixture) -> None:
     assert build_detector(LLMSpec("heuristic"), Credentials()) is None
     with pytest.raises(SystemExit, match="GROQ_API_KEY"):
         build_detector(LLMSpec("groq"), Credentials())
-    with patch("hawksift.providers.GroqThreatDetector") as groq:
-        build_detector(LLMSpec("groq"), Credentials(groq_key="k"))
-        build_detector(LLMSpec("groq", "openai/gpt-oss-120b"), Credentials(groq_key="k"))
 
-    assert groq.call_args_list[0].args == ("k",)
-    assert groq.call_args_list[1].kwargs == {"model": "openai/gpt-oss-120b"}
+    with caplog.at_level(logging.WARNING):
+        default = build_detector(LLMSpec("groq"), Credentials(groq_key="k"))
+    other = build_detector(LLMSpec("groq", "openai/gpt-oss-120b"), Credentials(groq_key="k"))
+
+    assert isinstance(default, OpenAICompatibleDetector)
+    assert isinstance(other, OpenAICompatibleDetector)
+    assert default.base_url == "https://api.groq.com/openai/v1"
+    assert default.model == "openai/gpt-oss-20b"
+    assert other.model == "openai/gpt-oss-120b"
+    assert "not on this machine" in caplog.text
+    assert "k" not in caplog.text.split()
+    default.close()
+    other.close()
 
 
 def test_build_detector_local_ollama_does_not_warn(caplog: pytest.LogCaptureFixture) -> None:

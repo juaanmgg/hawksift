@@ -279,11 +279,13 @@ def test_cli_evaluate_with_groq_requires_key(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_cli_evaluate_with_groq_uses_the_detector(capsys: pytest.CaptureFixture[str]) -> None:
-    with patch("hawksift.providers.GroqThreatDetector") as detector_class:
+    with patch("hawksift.providers.OpenAICompatibleDetector") as detector_class:
         detector_class.return_value.analyze.return_value = ThreatReport(threats=[])
         assert cli.main(["evaluate", "--hours", "1", "--llm", "groq", "--groq-key", "k"]) == 0
 
-    detector_class.assert_called_once_with("k")
+    detector_class.assert_called_once_with(
+        "https://api.groq.com/openai/v1", "openai/gpt-oss-20b", api_key="k", timeout=60.0
+    )
     assert detector_class.return_value.analyze.called
     assert '"groq"' in capsys.readouterr().out
 

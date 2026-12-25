@@ -32,10 +32,8 @@ anything: Juan does that after the merge.
    version's.
 5. **Checks** (the same as CI):
    ```bash
-   ruff check . && ruff format --check .
-   pytest
-   mypy src/hawksift
-   pip-audit --skip-editable
+   python scripts/check.py
+   python scripts/verify.py
    docker build -t hawksift:release . && docker run --rm hawksift:release --help
    ```
    If it touched the firewall, CLI or packaging, ask Juan for the VM E2E (skill

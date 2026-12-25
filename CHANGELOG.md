@@ -123,8 +123,8 @@ project uses [semantic versioning](https://semver.org/).
   fewer than twice `--threshold` attempts, all for one user, is analyzed 30 s after its last
   attempt. In the benchmark (seed 42) false positives go from 3 to 1 with the same recall.
 - The heuristic engine also counts failed `keyboard-interactive` logins, not only passwords.
-  Wrong keys of an existing user are not guesses: on their own they do not make it report an
-  IP.
+  Wrong SSH keys are not guesses: on their own they do not make it report an IP, and the
+  slow brute force and campaign detection ignores them.
 - When HawkSift stops, it logs which IPs were waiting for a login and were not analyzed.
 - The Docker image moves from Python 3.10, which no longer gets security fixes, to 3.12, and
   installs the exact dependency versions in `uv.lock`. `requirements.txt` is gone: it only

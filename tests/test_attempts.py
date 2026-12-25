@@ -134,6 +134,16 @@ def test_keys_do_not_hide_slow_guesses(offset: float, line: str) -> None:
     assert is_blocked(steps)
 
 
+def test_one_wrong_password_next_to_a_job_with_a_wrong_key_is_not_blocked() -> None:
+    steps: list[Step] = [(0, "Server listening on 0.0.0.0 port 22.")]
+    for n in range(12):
+        key = f"Failed publickey for backup from {IP} port {n + 100} ssh2: RSA SHA256:"
+        steps += [(300 * n + 5, f"{key}{index}") for index in range(3)]
+    steps.append(wrong(1000, 99, "juan"))
+
+    assert not is_blocked(sorted(steps, key=lambda step: step[0]))
+
+
 ROOT_GUESSES = [wrong(second, second + 1, "root") for second in range(20)]
 
 

@@ -360,18 +360,25 @@ def test_keys_do_not_hide_the_passwords_guessed_before_a_login() -> None:
     assert set(correlator.findings()) == {SLOW_IP}
 
 
-def test_a_forgiven_password_is_not_shown_as_evidence_of_other_failures() -> None:
+def test_wrong_keys_are_not_slow_guesses() -> None:
     clock = FakeClock()
     correlator = make(clock, slow_threshold=10)
-    start = "Dec  8 10:00:00 srv sshd[1]:"
-    for _ in range(3):
-        correlator.observe(failed(SLOW_IP, "juan"))
-    correlator.observe(accepted(SLOW_IP, "juan"))
     for port in range(12):
         correlator.observe(
-            f"{start} Failed publickey for backup from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
+            f"sshd[1]: Failed publickey for backup from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
         )
 
+    assert correlator.findings() == {}
+
+
+def test_repeated_lines_of_a_connection_do_not_push_the_guesses_out_of_the_evidence() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for port in range(100, 112):
+        correlator.observe(f"sshd[1]: Failed password for root from {SLOW_IP} port {port} ssh2")
+        for _ in range(24):
+            correlator.observe(f"sshd[1]: Invalid user adm from {SLOW_IP} port 7")
+        clock.now += 70
+
     lines = correlator.findings()[SLOW_IP].lines
-    assert lines
-    assert all("backup" in line for line in lines)
+    assert sum("Failed password" in line for line in lines) >= 10

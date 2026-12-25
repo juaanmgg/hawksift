@@ -48,30 +48,18 @@ class _IpState:
     samples: deque[tuple[str, str]] = field(
         default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP)
     )
-    # Lines about wrong keys, apart so that they never push the guesses out of the samples.
-    key_samples: deque[tuple[str, str]] = field(
-        default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP)
-    )
     users: dict[str, float] = field(default_factory=dict)
-    # When each password or unknown user was tried, to tell a person from somebody guessing.
-    guesses: deque[tuple[float, str]] = field(
-        default_factory=lambda: deque(maxlen=MAX_FAILURES_PER_IP)
-    )
     counter: AttemptCounter = field(default_factory=AttemptCounter)
 
     def forgive(self, user: str) -> None:
         """Forgets the failures of ``user`` before a successful login, if they are few."""
-        if sum(guessed == user for _, guessed in self.guesses) > MAX_FORGIVEN_ATTEMPTS:
+        if sum(failed == user for _, failed in self.failures) > MAX_FORGIVEN_ATTEMPTS:
             return
         kept = [entry for entry in self.failures if entry[1] != user]
         self.failures = deque(kept, maxlen=MAX_FAILURES_PER_IP)
-        guesses = [entry for entry in self.guesses if entry[1] != user]
-        self.guesses = deque(guesses, maxlen=MAX_FAILURES_PER_IP)
-        samples = [entry for entry in self.samples if entry[0] != user]
-        if samples or not self.guesses:  # otherwise the other users' lines were pushed out
-            self.samples = deque(samples, maxlen=MAX_SAMPLES_PER_IP)
-        keys = [entry for entry in self.key_samples if entry[0] != user]
-        self.key_samples = deque(keys, maxlen=MAX_SAMPLES_PER_IP)
+        # While there are failures left there is always some line to show for them.
+        samples = [entry for entry in self.samples if entry[0] != user] or self.samples
+        self.samples = deque(samples, maxlen=MAX_SAMPLES_PER_IP)
         self.users.pop(user, None)
 
 
@@ -131,7 +119,7 @@ class LongTermCorrelator:
             if state := self._states.get(ip):
                 state.forgive(parsed.user or "")
             return
-        if parsed.kind is not LineKind.SSH_FAILURE:
+        if parsed.kind is not LineKind.SSH_FAILURE or is_key(parsed):
             return
         user = parsed.user or ""
         now = self._clock()
@@ -139,12 +127,10 @@ class LongTermCorrelator:
         if state is None:
             state = self._states[ip] = _IpState()
         self._states.move_to_end(ip)
-        for _ in range(min(state.counter.add(parsed), MAX_FAILURES_PER_IP)):
-            state.failures.append((now, user))
-        if is_key(parsed):
-            state.key_samples.append((user, line.strip()))
-        else:
-            state.guesses.extend([(now, user)] * min(parsed.times, MAX_FAILURES_PER_IP))
+        new = state.counter.add(parsed)
+        state.failures.extend([(now, user)] * min(new, MAX_FAILURES_PER_IP))
+        # A line that adds nothing would push the evidence of real guesses out.
+        if new or parsed.method is not None:
             state.samples.append((user, line.strip()))
         if user in state.users or len(state.users) < MAX_USERS_PER_IP:
             state.users[user] = now
@@ -160,8 +146,6 @@ class LongTermCorrelator:
             state = self._states[ip]
             while state.failures and state.failures[0][0] < horizon:
                 state.failures.popleft()
-            while state.guesses and state.guesses[0][0] < horizon:
-                state.guesses.popleft()
             state.users = {user: seen for user, seen in state.users.items() if seen >= horizon}
             if not state.failures:
                 del self._states[ip]
@@ -214,9 +198,7 @@ class LongTermCorrelator:
                     f"({count} attempts)."
                 )
             if notes:
-                found[ip] = LongTermFinding(
-                    [line for _, line in state.samples or state.key_samples], " ".join(notes)
-                )
+                found[ip] = LongTermFinding([line for _, line in state.samples], " ".join(notes))
         return found
 
     def mark_reported(self, ips: Iterable[str]) -> None:

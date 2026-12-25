@@ -95,6 +95,10 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- The Docker image moves from Python 3.10, which no longer gets security fixes, to 3.12, and
+  installs the exact dependency versions in `uv.lock`. `requirements.txt` is gone: it only
+  repeated the minimum versions in `pyproject.toml`. If you installed from it, use
+  `pip install .` instead. The package's own requirements do not change.
 - `--llm groq` goes through the same OpenAI-compatible adapter as the other providers
   (`https://api.groq.com/openai/v1`, default model `openai/gpt-oss-20b`), and the
   `langchain-groq` dependency is gone, together with `langchain-core`, `langsmith` and

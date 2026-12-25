@@ -80,9 +80,11 @@ def test_workflow_actions_are_pinned_to_a_commit() -> None:
     assert [item for item in uses if not pinned.fullmatch(item[1])] == []
 
 
-def test_dependabot_keeps_the_pinned_actions_up_to_date() -> None:
+@pytest.mark.parametrize("ecosystem", ["github-actions", "uv", "docker"])
+def test_dependabot_keeps_what_is_pinned_up_to_date(ecosystem: str) -> None:
     config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    entries = config.split("  - package-ecosystem: ")[1:]
+    entry = next(entry for entry in entries if entry.splitlines()[0] == ecosystem)
 
-    assert "package-ecosystem: github-actions" in config
-    assert "interval: weekly" in config
-    assert "groups:" in config
+    assert "interval: weekly" in entry
+    assert "groups:" in entry

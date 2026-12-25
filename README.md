@@ -264,7 +264,7 @@ Build the image:
 docker build -t hawksift .
 ```
 
-The image installs the package (`pip install .`) and its entry point is
+The image installs the package with the versions in `uv.lock` and its entry point is
 `python -m hawksift.cli`, so `docker run` arguments go straight to the CLI.
 
 Prepare the whitelist and a data directory. Mount a **directory**, not the database file,
@@ -298,8 +298,12 @@ ruff check .
 ruff format --check .
 pytest
 mypy src/hawksift
-pip-audit -r requirements.txt
+pip-audit --skip-editable
 ```
+
+The CI installs the exact versions in `uv.lock`. To use the same ones, install
+[uv](https://docs.astral.sh/uv/) and run `uv sync --locked --extra dev` instead of
+`pip install -e ".[dev]"`.
 
 The suite requires at least 90% coverage. The tests mock the LLM, geolocation and the
 firewall commands; they need neither an API key nor changes to the real firewall.

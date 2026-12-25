@@ -43,11 +43,19 @@ hawksift = "hawksift.cli:main"
 [project.optional-dependencies]
 dev = [
     "mypy",
-    "pip-audit",
+    # On 3.10 it brings a filelock version with known vulnerabilities and no fix.
+    "pip-audit; python_version >= '3.11'",
     "pytest",
     "pytest-cov",
     "ruff",
 ]
+
+[dependency-groups]
+release = ["twine"]
+
+[tool.uv]
+# The build backend is not in uv.lock: this pins it for the CI, the release and Docker.
+build-constraint-dependencies = ["setuptools==84.2.1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

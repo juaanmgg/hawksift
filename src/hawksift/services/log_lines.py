@@ -105,11 +105,14 @@ _NGINX_ERROR = re.compile(r"\d{4}/\d\d/\d\d [\d:]{8} \[\w+\] \d+#\d+: ")
 _SSHD_STDERR = re.compile(
     r"(?:Failed|Accepted) \S+ for |Invalid user |Connection (?:from|closed by|reset by) "
     r"|Disconnect(?:ed from|ing) |Received disconnect from |Server listening on "
+    r"|Unable to negotiate with |banner exchange: "
 )
 
 # How the lines of each kind of log start; nothing sshd writes without prefix matches.
-_SYSLOG_START = re.compile(r"[A-Z][a-z]{2} +\d+ [\d:.]+ |\d{4}-\d\d-\d\dT\S+ |sshd\S*: ")
-_WEB_START = re.compile(r"\[|AH\d{5}: |\S*[.:]\S*[^\s:] .*?\[\d{2}/[A-Z][a-z]{2}/\d{4}:")
+_SYSLOG_START = re.compile(
+    r"[A-Z][a-z]{2} +\d+ [\d:.]+ |\d{4}-\d\d-\d\dT\S+ |sshd(?:-\w+)?(?:\[\d+\])?: "
+)
+_WEB_START = re.compile(r"\[|AH\d{5}: |(?:\S+:\d+ )?\S+ - .*?\[\d{2}/[A-Z][a-z]{2}/\d{4}:")
 _NOT_A_MESSAGE = re.compile(r"\s|-- |$")  # journalctl indents the rest of a long message
 
 
@@ -175,7 +178,8 @@ class LogSafetyCheck:
         elif kind != self._log_kind and parse_line(line) is not None:
             raise UnsafeLogError(
                 "it mixes lines of different kinds of log, so clients may be writing whole "
-                "lines in it; use one log per program, or the journal"
+                "lines in it; use one log per program, or the journal. If this is an Apache "
+                "error log that started with a loose message, start HawkSift again"
             )
 
     @staticmethod

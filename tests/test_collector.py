@@ -328,6 +328,8 @@ def test_the_user_name_does_not_replace_the_ip_of_a_pam_line() -> None:
         "Failed password for invalid user x",
         "Connection closed by invalid user x",
         "Server listening on 0.0.0.0 port 22.",
+        "Unable to negotiate with 203.0.113.66 port 4000: no matching cipher found.",
+        "banner exchange: Connection from 203.0.113.66 port 4000: invalid format",
     ],
 )
 def test_logs_where_clients_can_write_whole_lines_are_refused(line: str) -> None:
@@ -340,8 +342,7 @@ def test_logs_where_clients_can_write_whole_lines_are_refused(line: str) -> None
 @pytest.mark.parametrize(
     "first",
     [
-        f"Unable to negotiate with {REAL} port 4000: no matching cipher found. Their offer: x",
-        f'Unable to negotiate with {REAL} port 4000: x. Their offer: a.b [02/Dec/2026:1] "',
+        "sshd_hostkey_sign: some error",
         'kex_exchange_identification: client sent invalid protocol identifier "[02/Dec/2026:1',
         "error: some new message of sshd",
     ],
@@ -385,6 +386,16 @@ def test_other_lines_do_not_stop_a_good_log() -> None:
         'www.example.org - - [02/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 1',
     ]:
         web(line)
+
+
+@pytest.mark.parametrize("client", ["2001:db8:1:2:5:6::", "unix:", "localhost", "a:80 ::"])
+def test_no_client_address_stops_a_good_access_log(client: str) -> None:
+    odd = f'{client} - - [02/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 200 1 "-" "-"'
+
+    for lines in ([APACHE_COMBINED[0], odd], [odd, APACHE_COMBINED[0]]):
+        check = LogSafetyCheck()
+        for line in lines:
+            check(line)
 
 
 def test_searching_for_an_ip_in_a_long_unknown_line_is_fast() -> None:

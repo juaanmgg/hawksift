@@ -74,9 +74,8 @@ project uses [semantic versioning](https://semver.org/).
   `--long-window-hours` (6), `--slow-threshold` (10) and `--campaign-min-ips` (10). In the
   benchmark (seed 42, heuristic engine) recall goes from 9 % to 100 % with no new false
   positives.
-- Releases are published automatically from a `vX.Y.Z` tag: on PyPI (`pipx install
-  hawksift`), as a Docker image at `ghcr.io/juaanmgg/hawksift` and as a GitHub release
-  with this CHANGELOG's section. The package now carries its description, README, license,
+- Releases are published automatically from a `vX.Y.Z` tag: on PyPI, as a Docker
+  image at `ghcr.io/juaanmgg/hawksift` and as a GitHub release with this CHANGELOG's section. The package now carries its description, README, license,
   classifiers and links for PyPI, and CI checks that it builds (`twine check --strict`).
 - Example systemd unit, `packaging/systemd/hawksift.service`, and a Quickstart in the
   README: install in `/opt/hawksift`, follow the `ssh` journal unit in simulation mode,

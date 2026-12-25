@@ -17,11 +17,13 @@ Log analyzer for a SOC that detects suspicious patterns, asks an LLM to classify
 
 ## Quickstart
 
+> For now, install HawkSift only from this repository, as shown below.
+
 Try it without a server: generate a day of synthetic attacks and see what HawkSift would
 have blocked (nothing leaves your machine):
 
 ```bash
-pipx run hawksift evaluate --seed 42
+pipx run --spec https://github.com/juaanmgg/hawksift/archive/refs/heads/main.zip hawksift evaluate --seed 42
 ```
 
 Protect a Linux server (Debian, Ubuntu, RHEL...) as a systemd service. It starts in
@@ -31,7 +33,7 @@ simulation mode: it reports and records, but does not touch the firewall until y
 ```bash
 sudo apt install python3-venv            # Debian/Ubuntu, if missing
 sudo python3 -m venv /opt/hawksift
-sudo /opt/hawksift/bin/pip install hawksift
+sudo /opt/hawksift/bin/pip install https://github.com/juaanmgg/hawksift/archive/refs/heads/main.zip
 sudo /opt/hawksift/bin/hawksift --journal --journal-unit ssh --dry-run   # Ctrl+C to stop
 
 sudo curl -fsSLo /etc/systemd/system/hawksift.service \

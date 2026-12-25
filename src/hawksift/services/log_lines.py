@@ -39,7 +39,7 @@ class UnsafeLogError(RuntimeError):
 
 # "Dec  2 10:12:32 host sshd[1]: " or "2026-12-02T10:12:32+01:00 host sshd-session[1]: ".
 _SSHD_PREFIX = re.compile(
-    r"(?:(?:[A-Z][a-z]{2} +\d+ [\d:.]+|\d{4}-\d\d-\d\dT\S+) \S+ (?:\w+\.\w+ )?)?"
+    r"(?:(?:[A-Z][a-z]{2} +\d+ [\d:.]+|\d{4}-\d\d-\d\dT\S+) \S*[^\s:] (?:\w+\.\w+ )?)?"
     r"sshd(?:-\w+)?(?:\[\d+\])?: "
 )
 _REPEATED = re.compile(r"message repeated \d+ times: \[ (.*)\]")
@@ -107,6 +107,11 @@ _SSHD_STDERR = re.compile(
     r"|Disconnect(?:ed from|ing) |Received disconnect from |Server listening on "
 )
 
+# How the lines of each kind of log start; nothing sshd writes without prefix matches.
+_SYSLOG_START = re.compile(r"[A-Z][a-z]{2} +\d+ [\d:.]+ |\d{4}-\d\d-\d\dT\S+ |sshd\S*: ")
+_WEB_START = re.compile(r"\[|AH\d{5}: |\S*[.:]\S*[^\s:] .*?\[\d{2}/[A-Z][a-z]{2}/\d{4}:")
+_NOT_A_MESSAGE = re.compile(r"\s|-- |$")  # journalctl indents the rest of a long message
+
 
 def _parsed(address: str | None, kind: LineKind, user: str | None = None) -> ParsedLine | None:
     ip = normalize_ip((address or "").removeprefix("[").removesuffix("]"))
@@ -140,18 +145,41 @@ def parse_line(line: str) -> ParsedLine | None:
     return _parse_web(line)
 
 
-def check_log_is_safe(line: str) -> None:
-    """Raises ``UnsafeLogError`` if the line shows that clients can write whole lines.
+class LogSafetyCheck:
+    """Raises ``UnsafeLogError`` if the log shows that clients can write whole lines in it.
 
     In such a log a forged line is identical to a real one, so no line of it can be used.
+    The first line, which the program always starts, tells the kind of log; a usable line
+    of another kind means that somebody else wrote it.
     """
-    if _NGINX_ERROR.match(line):
-        raise UnsafeLogError(
-            "this is an Nginx error log, where clients can write whole lines; use the Nginx "
-            "access log instead, which has the same 403 and 404 requests"
-        )
-    if _SSHD_STDERR.match(line):
-        raise UnsafeLogError(
-            "sshd writes this log directly (option -E or -e), and clients can write whole lines "
-            "in it; let sshd log to syslog or the journal, its default"
-        )
+
+    def __init__(self) -> None:
+        self._log_kind: str | None = None
+
+    def __call__(self, line: str) -> None:
+        if _NGINX_ERROR.match(line):
+            raise UnsafeLogError(
+                "this is an Nginx error log, where clients can write whole lines; use the Nginx "
+                "access log instead, which has the same 403 and 404 requests"
+            )
+        if _SSHD_STDERR.match(line):
+            raise UnsafeLogError(
+                "sshd writes this log directly (option -E or -e), and clients can write whole "
+                "lines in it; let sshd log to syslog or the journal, its default"
+            )
+        if _NOT_A_MESSAGE.match(line):
+            return
+        kind = self._kind(line)
+        if self._log_kind is None:
+            self._log_kind = kind
+        elif kind != self._log_kind and parse_line(line) is not None:
+            raise UnsafeLogError(
+                "it mixes lines of different kinds of log, so clients may be writing whole "
+                "lines in it; use one log per program, or the journal"
+            )
+
+    @staticmethod
+    def _kind(line: str) -> str:
+        if _SYSLOG_START.match(line):
+            return "syslog"
+        return "web" if _WEB_START.match(line) else "other"

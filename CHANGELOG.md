@@ -14,8 +14,9 @@ project uses [semantic versioning](https://semver.org/).
   counted. HawkSift warns once in its log if it sees suspicious lines it does not
   recognize. There is no option to go back: if you relied on another format, open an issue
   with an anonymized example line.
-- **HawkSift stops with an error if you point it at an Nginx error log, or at a file that
-  sshd writes directly** (`sshd -E` or `-e`), because their contents cannot be trusted. Use
+- **HawkSift stops with an error if you point it at an Nginx error log, at a file that sshd
+  writes directly** (`sshd -E` or `-e`) or at a file that mixes syslog lines with web server
+  lines, because their contents cannot be trusted. Follow one kind of log per file, use
   the Nginx access log, which has the same 403 and 404 requests, and let sshd log to syslog
   or the journal, its default.
 - **The default analyzer is now the heuristic engine** (`--llm heuristic`), not Groq.

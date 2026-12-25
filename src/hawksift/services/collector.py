@@ -19,7 +19,9 @@ SUSPICIOUS_KEYWORDS = re.compile(
     rf"failed|invalid|error|unauthorized|denied|{WEB_ERROR_PATTERN}", re.IGNORECASE
 )
 
-_POSSIBLE_IP = re.compile(r"\d+\.\d+\.\d+\.\d+|[0-9a-fA-F]*:[0-9a-fA-F:]*:[0-9a-fA-F.]*")
+_POSSIBLE_IP = re.compile(
+    r"(?<!\d)\d{1,3}(?:\.\d{1,3}){3}|(?<![0-9a-fA-F:])[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,8}"
+)
 
 
 def extract_source_ip(line: str) -> str | None:

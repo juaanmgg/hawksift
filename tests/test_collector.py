@@ -1,5 +1,6 @@
 """Collection of suspicious lines and extraction of the source IP."""
 
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,7 +13,7 @@ from hawksift.services.collector import (
     extract_source_ip,
 )
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
-from hawksift.services.log_lines import UnsafeLogError, check_log_is_safe
+from hawksift.services.log_lines import LogSafetyCheck, UnsafeLogError
 
 AUTH_LOG = [
     "Dec  2 10:12:32 web01 sshd[1234]: Failed password for root from 203.0.113.45 port 54321 ssh2",
@@ -259,6 +260,8 @@ def test_text_from_the_client_does_not_choose_the_source_ip(line: str) -> None:
         f"sshd[1]: Failed password for invalid user x from {FORGED}",
         f"Dec  2 10:00:00 web01 myapp[1]: Failed password for root from {FORGED} port 22 ssh2",
         f"myapp: login failed for user 'x from {FORGED} port 22'",
+        # A syslog format without host name: "myapp:" is the program.
+        f"Dec  2 10:00:00 myapp: sshd: Failed password for root from {FORGED} port 22 ssh2",
     ],
 )
 def test_ambiguous_or_unknown_lines_are_not_used(line: str) -> None:
@@ -329,11 +332,72 @@ def test_the_user_name_does_not_replace_the_ip_of_a_pam_line() -> None:
 )
 def test_logs_where_clients_can_write_whole_lines_are_refused(line: str) -> None:
     with pytest.raises(UnsafeLogError) as error:
-        check_log_is_safe(line)
+        LogSafetyCheck()(line)
 
     assert line not in str(error.value)
 
 
+@pytest.mark.parametrize(
+    "first",
+    [
+        f"Unable to negotiate with {REAL} port 4000: no matching cipher found. Their offer: x",
+        f'Unable to negotiate with {REAL} port 4000: x. Their offer: a.b [02/Dec/2026:1] "',
+        'kex_exchange_identification: client sent invalid protocol identifier "[02/Dec/2026:1',
+        "error: some new message of sshd",
+    ],
+)
+@pytest.mark.parametrize(
+    "forged",
+    [
+        f"sshd: Failed password for root from {FORGED} port 1 ssh2",
+        f"Dec  2 10:00:00 web01 sshd[1]: Invalid user x from {FORGED} port 1",
+        f'{FORGED} - - [02/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1',
+        f"[core:error] [client {FORGED}:1] 404 not found",
+    ],
+)
+def test_a_log_that_mixes_formats_is_refused(first: str, forged: str) -> None:
+    check = LogSafetyCheck()
+    check(first)
+
+    with pytest.raises(UnsafeLogError):
+        check(forged)
+
+
+def test_a_web_line_in_a_syslog_file_is_refused() -> None:
+    check = LogSafetyCheck()
+    check(AUTH_LOG[0])
+
+    with pytest.raises(UnsafeLogError):
+        check(APACHE_COMBINED[0])
+
+
+def test_other_lines_do_not_stop_a_good_log() -> None:
+    journal = LogSafetyCheck()
+    for line in ["-- Boot 1234 --", "", "    second line of a message", *AUTH_LOG, "stray text"]:
+        journal(line)
+    journal(AUTH_LOG[1])
+    web = LogSafetyCheck()
+    for line in [
+        "AH00558: httpd: Could not reliably determine the server's name",
+        "[core:error] [client 203.0.113.12:51234] AH00126: Invalid URI",
+        "sh: 1: convert: not found",
+        *APACHE_COMBINED,
+        'www.example.org - - [02/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 1',
+    ]:
+        web(line)
+
+
+def test_searching_for_an_ip_in_a_long_unknown_line_is_fast() -> None:
+    lines = [f"[core:error] [client 2001:db8::1:5123] {char * 200_000}" for char in "1a:."]
+    seen: list[str] = []
+
+    start = time.perf_counter()
+    collect_suspicious_logs(lines, seen.append)
+
+    assert time.perf_counter() - start < 2  # it was quadratic: minutes
+    assert seen == lines
+
+
 @pytest.mark.parametrize("line", [*AUTH_LOG, *APACHE_COMBINED, "[core:error] [client x] y", ""])
 def test_known_logs_are_not_refused(line: str) -> None:
-    check_log_is_safe(line)
+    LogSafetyCheck()(line)

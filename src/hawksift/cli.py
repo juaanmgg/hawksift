@@ -37,7 +37,7 @@ from hawksift.services.collector import UnknownFormatNotice
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
-from hawksift.services.log_lines import UnsafeLogError, check_log_is_safe
+from hawksift.services.log_lines import LogSafetyCheck, UnsafeLogError
 from hawksift.services.monitor import WindowMonitor
 from hawksift.services.rollback import RollbackWorker
 from hawksift.services.sanitizer import LogSanitizer
@@ -429,6 +429,7 @@ def watch_main(argv: list[str]) -> int:
     tailer = build_tailer(args)
     correlator = build_correlator(args)
     unknown_format = UnknownFormatNotice()
+    check_log_is_safe = LogSafetyCheck()
     monitor = WindowMonitor(
         lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator, unknown_format),
         window_seconds=args.window_seconds,

@@ -78,7 +78,8 @@ Keeping collection, analysis and execution separate makes the flow easy to test 
   403/404) and Apache error logs, with IPv4 and IPv6 (IPv4 only in Apache error logs). Lines
   in any other format are not used, because the IP in them cannot be trusted: access logs
   must start with the client's address, and sshd must log to syslog or the journal itself
-  (its default, without `-e` or `-E`).
+  (its default, without `-e` or `-E`; HawkSift cannot notice `-e` when systemd sends that
+  output to the journal).
 - Classification with a local heuristic engine by default, or with an LLM of your choice
   (Ollama, LM Studio, Groq, OpenRouter or any OpenAI-compatible server) with structured
   output.

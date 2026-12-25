@@ -35,16 +35,15 @@ Engineering rules (layers, security, style), shared with other assistants:
 uv sync --locked --extra dev   # development environment, same versions as CI
 pip install -e ".[dev]"        # the same without uv, with the latest versions
 uv lock                        # after changing version or dependencies in pyproject.toml
-ruff check . && ruff format --check .
-pytest                         # includes coverage; fails below 90 %
-mypy src/hawksift              # strict mode
-pip-audit --skip-editable
+python scripts/check.py        # everything CI checks: lint, format, types, tests, benchmark, audit
+python scripts/check.py tests  # only one of them (tests fail below 90 % coverage)
+python scripts/verify.py       # uses the installed product with a fake ufw (skill verify-hawksift)
 scripts/e2e_vm.sh              # real E2E in a Multipass VM; only on Juan's Mac (skill e2e-vm-test)
 pwsh scripts/e2e_wsl.ps1       # the same E2E on Windows, in the disposable WSL2 distro hawksift-e2e
 ```
 
 On Juan's Windows PC (main machine since 2026-12-08) Python is not on the PATH: use
-`.\.venv\Scripts\python.exe -m pytest` (and the same for ruff and mypy).
+`.\.venv\Scripts\python.exe scripts\check.py`.
 
 Do not lower the coverage threshold or add `# type: ignore` or `noqa` to get by. If you
 change the CLI, Dockerfile or packaging, CI also builds the image and checks that `--help`
@@ -87,7 +86,8 @@ shows `--db` and `--min-severity`.
 
 A task is done when:
 
-1. ruff, pytest and mypy pass locally (the same as CI on 3.10–3.12).
+1. `python scripts/check.py` passes locally (CI runs it on 3.10–3.12) and, if behavior
+   changes, so does the skill `verify-hawksift`.
 2. `CHANGELOG.md` is updated if anything visible changes.
 3. The PR is open with the template filled in.
 4. If you learned something or Juan corrected you, it is written down: in this file, in a
@@ -99,6 +99,7 @@ A task is done when:
 - Decisions already made and why: `docs/decisions.md`. **Do not reopen them without
   asking.**
 - Publishing a release: skill `prepare-release` (`.claude/skills/`).
+- Using the product to verify a change: skill `verify-hawksift`.
 - E2E test in a VM: skill `e2e-vm-test`.
 
 ## Known risks

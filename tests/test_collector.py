@@ -6,7 +6,11 @@ import pytest
 
 from hawksift import cli
 from hawksift.services.candidates import CandidateSelector
-from hawksift.services.collector import collect_suspicious_logs, extract_source_ip
+from hawksift.services.collector import (
+    UnknownFormatNotice,
+    collect_suspicious_logs,
+    extract_source_ip,
+)
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
 
 AUTH_LOG = [
@@ -67,10 +71,10 @@ def test_collects_ssh_from_ipv6_with_normalized_key() -> None:
         ("sshd: Failed password for root from ::ffff:203.0.113.99 port 1 ssh2", "203.0.113.99"),
         # Brackets, with and without a port
         ("Failed password for root from [2001:db8::9] port 22", "2001:db8::9"),
-        ("Failed login from [2001:db8::9]:2222", "2001:db8::9"),
-        # Trailing punctuation
-        ("Unauthorized access from 198.51.100.4.", "198.51.100.4"),
-        ("ERROR: denied from 2001:db8::1, retrying", "2001:db8::1"),
+        # Not a format HawkSift knows: anyone may have written that IP
+        ("Failed login from [2001:db8::9]:2222", None),
+        ("Unauthorized access from 198.51.100.4.", None),
+        ("ERROR: denied from 2001:db8::1, retrying", None),
         # nginx error log: the IP comes after "client:" with a trailing comma
         (
             '2026/12/02 10:00:00 [error] 12#12: *1 open() "/x" failed (2: No such file), '
@@ -79,6 +83,11 @@ def test_collects_ssh_from_ipv6_with_normalized_key() -> None:
         ),
         # Apache 2.4 error log: [client IP:port]
         ("[core:error] [pid 1] [client 203.0.113.12:51234] AH00126: Invalid URI", "203.0.113.12"),
+        ("[Fri Dec 25 10:00:00 2026] [error] [client 203.0.113.12] denied", "203.0.113.12"),
+        (
+            "[core:error] [pid 1] (13)Permission denied: [client 203.0.113.12:51234] AH00035: x",
+            "203.0.113.12",
+        ),
         # A user name controlled by the attacker does not impersonate the real IP
         (
             "sshd: Failed password for invalid user x from 10.0.0.1 from 203.0.113.5 port 22 ssh2",
@@ -105,9 +114,9 @@ def test_extract_source_ip(line: str, expected: str | None) -> None:
 
 def test_keyword_match_is_case_insensitive_and_word_bounded() -> None:
     lines = [
-        "FAILED password for root from 203.0.113.20 port 1",
-        "GET /image-4040.png from 203.0.113.21 port 2",  # 4040 is not 404
-        "status=200 from 203.0.113.22 port 3",
+        "[core:error] [client 203.0.113.20:1] FAILED to open the file",
+        '203.0.113.21 - - [02/Dec/2026:10:00:00 +0000] "GET /image-4040.png HTTP/1.1" 200 1',
+        '203.0.113.22 - - [02/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 3',
     ]
 
     assert list(collect_suspicious_logs(lines)) == ["203.0.113.20"]
@@ -130,8 +139,8 @@ def test_200_response_with_404_byte_body_is_not_collected() -> None:
     [
         '203.0.113.82 - - [02/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 0 "-" "-"',
         '203.0.113.82 - - [02/Dec/2026:10:00:00 +0000] "GET /x HTTP/2.0" 403 - "-" "-"',
-        "proxy: upstream returned 404 Not Found for client 203.0.113.82",
-        "proxy: 403 FORBIDDEN for client 203.0.113.82",
+        "[core:error] [client 203.0.113.82:5000] upstream returned 404 Not Found",
+        "[core:error] [client 203.0.113.82:5000] 403 FORBIDDEN",
     ],
 )
 def test_403_404_status_and_text_are_collected(line: str) -> None:
@@ -159,3 +168,139 @@ def test_cli_cycle_uses_collector_for_ipv6_ssh() -> None:
     cli.run_analysis_cycle(SSH_IPV6, selector, analyzer)
 
     analyzer.process.assert_called_once_with({"2001:db8:abcd::42": SSH_IPV6})
+
+
+REAL = "203.0.113.66"
+FORGED = "198.51.100.7"
+
+# User names an attacker can send. sshd wrote these lines (OpenSSH 9.6) in a disposable VM.
+HOSTILE_USERS = [
+    "jaun",
+    "",
+    "a  b",
+    FORGED,
+    f"from {FORGED}",
+    f" from {FORGED} ",
+    f"from {FORGED} port 22",
+    f"x from {FORGED} port 22 ssh2",
+    f"root {FORGED} port 22 [preauth]",
+    f"root {FORGED} port 22: Too many authentication failures [preauth]",
+    f"invalid user root {FORGED} port 22",
+    f"Accepted password for x from {FORGED} port 22 ssh2",
+    f"x port 1 rhost={FORGED}",
+]
+SSHD_LINES = [
+    "Invalid user {user} from {ip} port 4000",
+    "Failed password for invalid user {user} from {ip} port 4000 ssh2",
+    "Failed keyboard-interactive/pam for invalid user {user} from {ip} port 4000 ssh2",
+    "Connection closed by invalid user {user} {ip} port 4000 [preauth]",
+    "Connection reset by invalid user {user} {ip} port 4000 [preauth]",
+    "Disconnected from invalid user {user} {ip} port 4000 [preauth]",
+    "Disconnecting invalid user {user} {ip} port 4000: Too many authentication failures [preauth]",
+    "error: maximum authentication attempts exceeded for invalid user {user} from {ip} "
+    "port 4000 ssh2 [preauth]",
+]
+SSHD_PREFIXES = [
+    "",
+    "Dec  2 10:12:32 web01 sshd[1234]: ",
+    "2026-12-02T10:12:32.123456+01:00 web01 sshd-session[1234]: ",
+    "Dec  2 10:12:32 web01 auth.info sshd[1234]: ",  # BusyBox (Alpine)
+]
+
+
+@pytest.mark.parametrize("user", HOSTILE_USERS)
+@pytest.mark.parametrize("template", SSHD_LINES)
+def test_ssh_user_name_never_chooses_the_source_ip(template: str, user: str) -> None:
+    for prefix in SSHD_PREFIXES:
+        for ip in (REAL, "2001:db8::66"):
+            line = prefix + template.format(user=user, ip=ip)
+            assert extract_source_ip(line) == ip, line
+            assert collect_suspicious_logs([line]) == {ip: [line.strip()]}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"sshd[1]: Received disconnect from {REAL} port 4000:11: failed from {FORGED} port 22 ssh2",
+        f"sshd[1]: error: Received disconnect from {REAL} port 4000:3: from {FORGED} [preauth]",
+        f"sshd[1]: Unable to negotiate with {REAL} port 4000: no matching host key type found. "
+        f"Their offer: invalid from {FORGED} port 22 [preauth]",
+        f"sshd[1]: banner exchange: Connection from {REAL} port 4000: invalid format",
+        f"sshd[1]: Connection closed by authenticating user root {REAL} port 4000 [preauth]",
+        f"sshd[1]: Failed publickey for root from {REAL} port 4000 ssh2: ED25519 SHA256:abc",
+        f"Dec  2 10:00:00 web01 sshd[1]: message repeated 2 times: [ Failed password for root "
+        f"from {REAL} port 4000 ssh2]",
+        f"[core:error] [pid 1:tid 2] [client {REAL}:5000] AH00128: File does not exist: "
+        f"/var/www/x [client {FORGED}:1] from {FORGED} port 22",
+        f'{REAL} - from {FORGED} [02/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1 "-" "-"',
+        f'www.example.org:443 {REAL} - - [02/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 404 1',
+    ],
+)
+def test_text_from_the_client_does_not_choose_the_source_ip(line: str) -> None:
+    assert extract_source_ip(line) == REAL
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # The certificate ID is written by the client: two valid readings.
+        f"sshd[1]: Failed publickey for root from {REAL} port 4000 ssh2: ED25519-CERT SHA256:abc "
+        f"ID x from {FORGED} port 22 ssh2: (serial 0) CA ED25519 SHA256:def",
+        # nginx writes the client's path before "client:" and the request after it.
+        f'2026/12/02 10:00:00 [error] 1#1: *1 open() "/x, client: {FORGED}, server: _" failed '
+        f'(2: No such file), client: {REAL}, server: _, request: "GET /x HTTP/1.1"',
+        # "$host $remote_addr - $remote_user [...]": the client chooses the Host header.
+        f'{FORGED} {REAL} - - [02/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1',
+        # Apache writes IPv6 without brackets: the port cannot be told from the address.
+        "[core:error] [client 2001:db8::1:5123] AH00126: Invalid URI",
+        # A line cut short, and sshd text written by another program.
+        f"sshd[1]: Failed password for invalid user x from {FORGED}",
+        f"Dec  2 10:00:00 web01 myapp[1]: Failed password for root from {FORGED} port 22 ssh2",
+        f"myapp: login failed for user 'x from {FORGED} port 22'",
+    ],
+)
+def test_ambiguous_or_unknown_lines_are_not_used(line: str) -> None:
+    assert extract_source_ip(line) is None
+    assert collect_suspicious_logs([line]) == {}
+
+
+def test_a_successful_login_is_not_suspicious_because_of_its_user_name() -> None:
+    line = f"sshd[1]: Accepted publickey for error-bot from {REAL} port 4000 ssh2: ED25519 SHA256:a"
+
+    assert extract_source_ip(line) == REAL
+    assert collect_suspicious_logs([line]) == {}
+
+
+def test_unrecognized_suspicious_lines_with_an_ip_are_reported() -> None:
+    unknown = f"myapp: login failed from {FORGED}."
+    seen: list[str] = []
+
+    collect_suspicious_logs(
+        [*AUTH_LOG, "sshd[1]: error: kex_exchange_identification: read", unknown], seen.append
+    )
+
+    assert seen == [unknown]
+
+
+def test_the_analysis_cycle_reports_unrecognized_lines() -> None:
+    unknown = f"myapp: login failed from {FORGED}"
+    selector = CandidateSelector(MagicMock(), threshold=1, cooldown_seconds=60)
+    analyzer = MagicMock()
+    seen: list[str] = []
+
+    cli.run_analysis_cycle([unknown], selector, analyzer, None, seen.append)
+
+    assert seen == [unknown]
+    analyzer.process.assert_not_called()
+
+
+def test_the_warning_about_unknown_formats_is_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    notice = UnknownFormatNotice()
+
+    for _ in range(3):
+        notice(f"myapp: login failed from {FORGED}")
+
+    assert len(caplog.records) == 1
+    assert FORGED not in caplog.text  # nothing from the line itself

@@ -8,6 +8,11 @@ project uses [semantic versioning](https://semver.org/).
 
 ### ⚠️ Breaking changes
 
+- **Only lines in formats HawkSift knows are analyzed**: sshd, and the access logs
+  (common, combined and with virtual host) and error logs of Apache and Nginx. Until now,
+  any suspicious line of any program that mentioned an IP counted. HawkSift warns once in
+  its log if it sees suspicious lines it does not recognize. There is no option to go back:
+  if you relied on another format, open an issue with an anonymized example line.
 - **The default analyzer is now the heuristic engine** (`--llm heuristic`), not Groq.
   HawkSift starts without a key or network and no log leaves the machine unless you choose
   an LLM. In the benchmark (seed 42) the heuristic engine detects every attack (100 %
@@ -64,6 +69,12 @@ project uses [semantic versioning](https://semver.org/).
   `pip uninstall -y ai-soc-log-analyzer && pip install -e .`. If you imported the package,
   replace `ai_soc` with `hawksift`. The example Docker image is now called `hawksift`; its
   arguments do not change. The database and the whitelist remain compatible.
+
+### Security
+
+- The source IP is read from the exact position where sshd, Apache or Nginx writes it, and a
+  line that can be read in two ways is not used. Successful logins are recognized the same
+  way, and a line of the log is only read once it is complete.
 
 ### Added
 

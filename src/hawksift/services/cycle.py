@@ -1,6 +1,6 @@
 """One analysis cycle: the same for monitoring and for the benchmark."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from hawksift.services.analyzer import SOCAnalyzer
 from hawksift.services.candidates import CandidateSelector
@@ -13,14 +13,15 @@ def run_analysis_cycle(
     selector: CandidateSelector,
     analyzer: SOCAnalyzer,
     correlator: LongTermCorrelator | None = None,
+    on_unknown: Callable[[str], None] | None = None,
 ) -> Mapping[str, list[str]] | None:
     """Groups the window, adds what the long correlation sees and analyzes it once.
 
     Short-window IPs keep their lines; long-correlation IPs bring their samples and a
     context note. Both go through the same filters (whitelist, active block and
-    cooldown).
+    cooldown). ``on_unknown`` receives the suspicious lines whose IP cannot be trusted.
     """
-    candidates = selector.select(collect_suspicious_logs(lines))
+    candidates = selector.select(collect_suspicious_logs(lines, on_unknown))
     context: dict[str, str] = {}
     if correlator is not None:
         findings = correlator.findings()

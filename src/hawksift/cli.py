@@ -33,6 +33,7 @@ from hawksift.providers import (
 )
 from hawksift.services.analyzer import SOCAnalyzer
 from hawksift.services.candidates import CandidateSelector
+from hawksift.services.collector import UnknownFormatNotice
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
@@ -426,8 +427,9 @@ def watch_main(argv: list[str]) -> int:
     rollback = RollbackWorker(database, firewall)
     tailer = build_tailer(args)
     correlator = build_correlator(args)
+    unknown_format = UnknownFormatNotice()
     monitor = WindowMonitor(
-        lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator),
+        lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator, unknown_format),
         window_seconds=args.window_seconds,
     )
     rollback.start()

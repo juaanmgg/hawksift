@@ -10,25 +10,17 @@ from zero (v0.4 decision, see ``docs/decisions.md``).
 """
 
 import logging
-import re
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from hawksift.services.collector import extract_source_ip
+from hawksift.services.log_lines import LineKind, parse_line
 
 LOGGER = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
-
-_SSH_FAILURE = re.compile(
-    r"Failed (?:password|publickey|keyboard-interactive\S*) for (?:invalid user )?"
-    r"(?P<user>\S+) from "
-    r"|Invalid user (?P<invalid>\S+) from ",
-)
-_SSH_SUCCESS = re.compile(r"Accepted \S+ for \S+ from ")
 
 # Memory limits: an exposed server sees thousands of IPs a day.
 MAX_TRACKED_IPS = 50_000
@@ -50,14 +42,6 @@ class _IpState:
     failures: deque[float] = field(default_factory=lambda: deque(maxlen=MAX_FAILURES_PER_IP))
     samples: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP))
     users: dict[str, float] = field(default_factory=dict)
-
-
-def _parse_failure(line: str) -> str | None:
-    """User of an SSH authentication failure, or ``None`` if the line is not one."""
-    match = _SSH_FAILURE.search(line)
-    if match is None:
-        return None
-    return match.group("user") or match.group("invalid")
 
 
 def _hours(seconds: float) -> str:
@@ -104,19 +88,18 @@ class LongTermCorrelator:
 
     def observe(self, line: str) -> None:
         """Records a log line (every line, not only the suspicious ones)."""
-        if _SSH_SUCCESS.search(line):
-            ip = extract_source_ip(line)
-            if ip is not None:
-                self._successes[ip] = self._clock()
-                self._successes.move_to_end(ip)
-                self._evict(self._successes)
+        parsed = parse_line(line)
+        if parsed is None:
             return
-        user = _parse_failure(line)
-        if user is None:
+        ip = parsed.ip
+        if parsed.kind is LineKind.SSH_SUCCESS:
+            self._successes[ip] = self._clock()
+            self._successes.move_to_end(ip)
+            self._evict(self._successes)
             return
-        ip = extract_source_ip(line)
-        if ip is None:
+        if parsed.kind is not LineKind.SSH_FAILURE:
             return
+        user = parsed.user or ""
         now = self._clock()
         state = self._states.get(ip)
         if state is None:

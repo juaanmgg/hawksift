@@ -77,9 +77,9 @@ def test_cli_cycle_collects_only_suspicious_lines() -> None:
 
     cli.run_analysis_cycle(
         [
-            "Failed password from 203.0.113.8",
-            "Successful login from 203.0.113.8",
-            "Invalid user from 198.51.100.4",
+            "Failed password for root from 203.0.113.8 port 1 ssh2",
+            "Accepted password for root from 203.0.113.8 port 1 ssh2",
+            "Invalid user test from 198.51.100.4 port 1",
         ],
         selector,
         MagicMock(),
@@ -87,8 +87,8 @@ def test_cli_cycle_collects_only_suspicious_lines() -> None:
 
     selector.select.assert_called_once_with(
         {
-            "203.0.113.8": ["Failed password from 203.0.113.8"],
-            "198.51.100.4": ["Invalid user from 198.51.100.4"],
+            "203.0.113.8": ["Failed password for root from 203.0.113.8 port 1 ssh2"],
+            "198.51.100.4": ["Invalid user test from 198.51.100.4 port 1"],
         }
     )
 

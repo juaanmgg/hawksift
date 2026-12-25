@@ -116,3 +116,26 @@ def test_on_idle_is_called_whenever_there_is_no_new_data(tmp_path: Path) -> None
 
     assert lines == ["one\n"]
     assert idle_calls == [0, 1, 1]  # before each wait without data
+
+
+def test_a_half_written_line_is_not_returned_until_it_is_complete(tmp_path: Path) -> None:
+    # Cut there, the line would end in the IP that the user name carries.
+    path = tmp_path / "auth.log"
+    path.touch()
+    start = b"Invalid user x from 198.51.100.7 port 22"
+    rest = b" from 203.0.113.66 port 4000\n"
+
+    lines = _run(path, [_append(path, start), _append(path, rest)])
+
+    assert lines == [(start + rest).decode()]
+
+
+def test_a_half_written_line_is_dropped_when_the_file_is_rotated(tmp_path: Path) -> None:
+    path = tmp_path / "auth.log"
+    path.touch()
+
+    def rotate() -> None:
+        path.rename(tmp_path / "auth.log.1")
+        path.write_text("new\n", encoding="utf-8")
+
+    assert _run(path, [_append(path, b"cut sho"), rotate]) == ["new\n"]

@@ -74,8 +74,9 @@ Keeping collection, analysis and execution separate makes the flow easy to test 
 
 ## Features
 
-- Monitoring of syslog, SSH, Apache and Nginx logs (including 403/404 in access logs),
-  with IPv4 and IPv6.
+- Monitoring of sshd logs (syslog or journal) and of Apache and Nginx access and error logs
+  (including 403/404 in access logs), with IPv4 and IPv6. Lines in any other format are not
+  used, because the IP in them cannot be trusted.
 - Classification with a local heuristic engine by default, or with an LLM of your choice
   (Ollama, LM Studio, Groq, OpenRouter or any OpenAI-compatible server) with structured
   output.

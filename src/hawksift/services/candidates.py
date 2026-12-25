@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from hawksift.adapters.database import DatabaseManager
-from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, count_attempts
+from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, count_attempts, count_guesses
 from hawksift.services.log_lines import LineKind, ParsedLine, parse_line
 from hawksift.services.whitelist import Whitelist
 
@@ -100,17 +100,17 @@ class CandidateSelector:
             waiting.unseen.append(parsed)
         elif parsed.kind is LineKind.SSH_SUCCESS:
             # Including the failures that have already left the window.
-            failures = [
-                found
-                for kept in waiting.lines
-                if (found := parse_line(kept)) is not None and found.kind is LineKind.SSH_FAILURE
-            ]
-            if count_attempts([*failures, *waiting.unseen]) <= MAX_FORGIVEN_ATTEMPTS:
+            seen = [found for kept in waiting.lines if (found := parse_line(kept)) is not None]
+            if count_guesses([*seen, *waiting.unseen]) <= MAX_FORGIVEN_ATTEMPTS:
                 del self._waiting[parsed.ip]
 
     def has_waiting(self) -> bool:
         """Whether an analysis is pending even if no line is left in the window."""
         return bool(self._waiting)
+
+    def waiting_ips(self) -> list[str]:
+        """IPs whose analysis would be lost if HawkSift stopped now."""
+        return list(self._waiting)
 
     def _after_grace(self, ip: str, lines: Sequence[str], now: float) -> list[str] | None:
         """Lines to analyze, or ``None`` if the IP is below the threshold or must wait."""
@@ -130,7 +130,7 @@ class CandidateSelector:
         if waiting is None and attempts < self.threshold:
             return None
         users = {found.user for found in parsed if found.kind is LineKind.SSH_FAILURE}
-        may_be_a_person = len(users) == 1 and attempts < 2 * self.threshold
+        may_be_a_person = len(users) == 1 and count_guesses(parsed) < 2 * self.threshold
         if waiting is None:
             if not self.login_grace_seconds or not may_be_a_person:
                 return merged

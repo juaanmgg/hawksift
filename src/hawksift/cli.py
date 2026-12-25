@@ -459,6 +459,11 @@ def watch_main(argv: list[str]) -> int:
         LOGGER.error("Stopping, this log cannot be trusted: %s", error)
         exit_code = 1
     finally:
+        if waiting := selector.waiting_ips():
+            LOGGER.warning(
+                "Stopped before analyzing IPs that were waiting for a login: %s",
+                ", ".join(waiting),
+            )
         rollback.stop()
         restore_signal_handlers(previous_handlers)
         geoip.close()

@@ -330,3 +330,31 @@ def test_own_accounts_do_not_empty_the_evidence_of_an_attack(accounts: list[str]
         clock.now += 600
 
     assert correlator.findings()[SLOW_IP].lines
+
+
+def test_wrong_keys_do_not_stop_a_login_from_forgiving() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    start = "Dec  8 10:00:00 srv sshd[1]:"
+    for _ in range(3):
+        for port in range(20):
+            correlator.observe(
+                f"{start} Failed publickey for juan from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
+            )
+        correlator.observe(accepted(SLOW_IP, "juan"))
+        clock.now += 1200
+
+    assert correlator.findings() == {}
+
+
+def test_keys_do_not_hide_the_passwords_guessed_before_a_login() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for port in range(12):
+        end = f"root from {SLOW_IP} port {port} ssh2"
+        correlator.observe(f"sshd[1]: Failed publickey for {end}: RSA SHA256:a")
+        correlator.observe(f"sshd[1]: Failed password for {end}")
+        clock.now += 300
+    correlator.observe(accepted(SLOW_IP, "root"))
+
+    assert set(correlator.findings()) == {SLOW_IP}

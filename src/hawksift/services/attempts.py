@@ -9,8 +9,8 @@ from collections.abc import Iterable
 
 from hawksift.services.log_lines import LineKind, ParsedLine
 
-# A login that succeeds after this many failures of the same user, or fewer, is a person
-# who got the password wrong. sshd allows six per connection by default.
+# A login that succeeds after this many guesses of the same user, or fewer, is a person who
+# got the password wrong. sshd allows six per connection by default.
 MAX_FORGIVEN_ATTEMPTS = 5
 
 _MAX_CONNECTIONS = 64
@@ -61,3 +61,15 @@ def count_attempts(lines: Iterable[ParsedLine]) -> int:
     """Attempts (or web events) that the lines of one IP amount to."""
     counter = AttemptCounter()
     return sum(counter.add(parsed) for parsed in lines)
+
+
+def is_key(parsed: ParsedLine) -> bool:
+    """Whether the line is about a wrong key, which nobody can guess by trying."""
+    return parsed.method == "publickey"
+
+
+def count_guesses(lines: Iterable[ParsedLine]) -> int:
+    """Failed SSH attempts without the wrong keys: an agent offers all the ones it has."""
+    return count_attempts(
+        parsed for parsed in lines if parsed.kind is LineKind.SSH_FAILURE and not is_key(parsed)
+    )

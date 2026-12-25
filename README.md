@@ -176,7 +176,8 @@ Arguments:
 - `--threshold`: minimum number of events per IP before analyzing it (default: `3`). An
   event is a login attempt or a suspicious web request, not a log line. When an IP has
   fewer than twice that many attempts, all for the same user, HawkSift waits 30 s after the
-  last one: if the login succeeds, up to 5 failures are forgiven.
+  last one: if the login succeeds, up to 5 wrong passwords are
+  forgiven.
 - `--window-seconds`: time window in which events are counted (default: `60`).
 - `--cooldown-seconds`: how long an IP already sent to the analyzer is not sent again,
   useful in simulation mode or with `--dry-run` (default: same as `--window-seconds`).

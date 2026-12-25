@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 
-from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, count_attempts
+from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, count_guesses
 from hawksift.services.log_lines import LineKind, ParsedLine, parse_line
 from hawksift.services.whitelist import normalize_ip
 
@@ -76,7 +76,7 @@ class _Evidence:
     def forgive(self, user: str | None) -> None:
         """Removes the failures of ``user``, unless they are too many attempts."""
         failures = self._failures.pop(user, [])
-        if count_attempts(parsed for _, parsed in failures) > MAX_FORGIVEN_ATTEMPTS:
+        if count_guesses(parsed for _, parsed in failures) > MAX_FORGIVEN_ATTEMPTS:
             return
         for index, _ in failures:
             del self.lines[index]

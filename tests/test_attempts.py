@@ -81,6 +81,45 @@ def test_a_person_who_gets_it_wrong_is_not_blocked(steps: list[Step]) -> None:
     assert not is_blocked(steps)
 
 
+def key_login(second: float, port: int, wrong_keys: int = 3) -> list[Step]:
+    """An agent whose right key is not the first one: sshd logs the third failure and on."""
+    end = f"juan from {IP} port {port} ssh2: RSA SHA256:"
+    return [
+        *((second, f"Failed publickey for {end}{key}") for key in range(wrong_keys)),
+        (second + 1, f"Accepted publickey for {end}right"),
+    ]
+
+
+@pytest.mark.parametrize("connections", [5, 6, 8, 20])
+@pytest.mark.parametrize("start", [0, 9.5, 12])
+def test_parallel_connections_with_several_keys_are_not_blocked(
+    connections: int, start: float
+) -> None:
+    steps = [step for port in range(connections) for step in key_login(start, port)]
+    later = [step for port in range(connections) for step in key_login(start + 1200, port)]
+
+    assert not is_blocked([(0, "Server listening on 0.0.0.0 port 22."), *steps])
+    assert not is_blocked([*steps, *later], ReplaySettings(threshold=100))
+
+
+def test_a_wrong_key_is_not_a_guess() -> None:
+    """A job with the wrong key: nobody can guess a key, and before it was not blocked."""
+    steps = [
+        (second, f"Failed publickey for backup from {IP} port {second} ssh2: RSA SHA256:a")
+        for second in range(1, 9)
+    ]
+
+    assert not is_blocked(steps)
+
+
+def test_a_key_before_each_password_does_not_hide_the_passwords() -> None:
+    key = f"Failed publickey for root from {IP} port"
+    steps = [(second, f"{key} {second} ssh2: RSA SHA256:a") for second in range(1, 9)]
+    steps += [wrong(second + 0.5, second, "root") for second in range(1, 9)]
+
+    assert is_blocked([*steps, login(20, 99, "root")])
+
+
 ROOT_GUESSES = [wrong(second, second + 1, "root") for second in range(20)]
 
 
@@ -97,13 +136,6 @@ ROOT_GUESSES = [wrong(second, second + 1, "root") for second in range(20)]
             id="logs in as somebody else",
         ),
         pytest.param([login(0, 1), *[wrong(5 + n, 2) for n in range(3)]], id="fails after login"),
-        pytest.param(
-            [
-                (second, f"Failed publickey for root from {IP} port {second} ssh2: RSA SHA256:a")
-                for second in range(1, 9)
-            ],
-            id="one key per connection",
-        ),
         pytest.param(
             [
                 (0, f"message repeated 5 times: [ Failed password for root from {IP} port 1 ssh2]"),

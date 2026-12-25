@@ -142,6 +142,24 @@ def test_cli_stops_with_an_error_if_clients_can_write_whole_lines(
     worker_class.return_value.stop.assert_called_once_with()
 
 
+def test_cli_says_which_ips_were_waiting_when_it_stops(
+    tmp_path, caplog: pytest.LogCaptureFixture
+) -> None:
+    tailer = MagicMock()
+    tailer.follow.return_value = iter(())
+    with (
+        patch("hawksift.cli.setup_logging"),
+        patch("hawksift.cli.LogTailer", return_value=tailer),
+        patch("hawksift.cli.RollbackWorker"),
+        patch("hawksift.cli.CandidateSelector") as selector_class,
+    ):
+        selector_class.return_value.waiting_ips.return_value = ["203.0.113.9"]
+        assert cli.main(["--log", "auth.log", "--db", str(tmp_path / "threats.db")]) == 0
+
+    assert "before analyzing" in caplog.text
+    assert "203.0.113.9" in caplog.text
+
+
 def test_cli_db_option_defaults_and_is_passed_to_database_manager(tmp_path) -> None:
     assert cli.build_parser().parse_args(["--log", "auth.log"]).db == "threat_intel.db"
     db_path = str(tmp_path / "data" / "threats.db")

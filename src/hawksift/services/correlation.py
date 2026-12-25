@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, AttemptCounter
+from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, AttemptCounter, is_key
 from hawksift.services.log_lines import LineKind, parse_line
 
 LOGGER = logging.getLogger(__name__)
@@ -49,14 +49,20 @@ class _IpState:
         default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP)
     )
     users: dict[str, float] = field(default_factory=dict)
+    # When each password was tried, to tell a person from somebody guessing.
+    guesses: deque[tuple[float, str]] = field(
+        default_factory=lambda: deque(maxlen=MAX_FAILURES_PER_IP)
+    )
     counter: AttemptCounter = field(default_factory=AttemptCounter)
 
     def forgive(self, user: str) -> None:
         """Forgets the failures of ``user`` before a successful login, if they are few."""
-        if sum(failed == user for _, failed in self.failures) > MAX_FORGIVEN_ATTEMPTS:
+        if sum(guessed == user for _, guessed in self.guesses) > MAX_FORGIVEN_ATTEMPTS:
             return
         kept = [entry for entry in self.failures if entry[1] != user]
         self.failures = deque(kept, maxlen=MAX_FAILURES_PER_IP)
+        guesses = [entry for entry in self.guesses if entry[1] != user]
+        self.guesses = deque(guesses, maxlen=MAX_FAILURES_PER_IP)
         # While there are failures left there is always some line to show for them.
         samples = [entry for entry in self.samples if entry[0] != user] or self.samples
         self.samples = deque(samples, maxlen=MAX_SAMPLES_PER_IP)
@@ -129,6 +135,8 @@ class LongTermCorrelator:
         self._states.move_to_end(ip)
         for _ in range(min(state.counter.add(parsed), MAX_FAILURES_PER_IP)):
             state.failures.append((now, user))
+        if parsed.method is not None and not is_key(parsed):
+            state.guesses.extend([(now, user)] * min(parsed.times, MAX_FAILURES_PER_IP))
         state.samples.append((user, line.strip()))
         if user in state.users or len(state.users) < MAX_USERS_PER_IP:
             state.users[user] = now
@@ -144,6 +152,8 @@ class LongTermCorrelator:
             state = self._states[ip]
             while state.failures and state.failures[0][0] < horizon:
                 state.failures.popleft()
+            while state.guesses and state.guesses[0][0] < horizon:
+                state.guesses.popleft()
             state.users = {user: seen for user, seen in state.users.items() if seen >= horizon}
             if not state.failures:
                 del self._states[ip]

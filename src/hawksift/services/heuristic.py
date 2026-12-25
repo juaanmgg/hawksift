@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from hawksift.domain.models import SeverityEnum, ThreatItem, ThreatReport
-from hawksift.services.attempts import count_attempts
+from hawksift.services.attempts import count_guesses
 from hawksift.services.collector import WEB_ERROR_PATTERN
 from hawksift.services.log_lines import LineKind, parse_line
 
@@ -24,9 +24,7 @@ class HeuristicFallbackAnalyzer:
         threats: list[ThreatItem] = []
         for ip, lines in logs_by_ip.items():
             parsed = [(found, line) for line in lines if (found := parse_line(line)) is not None]
-            ssh_count = count_attempts(
-                found for found, _ in parsed if found.kind is LineKind.SSH_FAILURE
-            )
+            ssh_count = count_guesses(found for found, _ in parsed)
             web_count = sum(
                 found.kind is LineKind.WEB and bool(self._web_signature.search(line))
                 for found, line in parsed

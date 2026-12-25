@@ -57,7 +57,8 @@ class _IpState:
             return
         kept = [entry for entry in self.failures if entry[1] != user]
         self.failures = deque(kept, maxlen=MAX_FAILURES_PER_IP)
-        samples = [entry for entry in self.samples if entry[0] != user]
+        # While there are failures left there is always some line to show for them.
+        samples = [entry for entry in self.samples if entry[0] != user] or self.samples
         self.samples = deque(samples, maxlen=MAX_SAMPLES_PER_IP)
         self.users.pop(user, None)
 

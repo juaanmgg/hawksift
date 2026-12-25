@@ -24,7 +24,7 @@ from hawksift.bench.generator import Dataset, Label, LogEvent, Source
 from hawksift.domain.models import SeverityEnum, ThreatReport
 from hawksift.domain.ports import ThreatDetector
 from hawksift.services.analyzer import SOCAnalyzer
-from hawksift.services.candidates import CandidateSelector, login_grace
+from hawksift.services.candidates import LOGIN_GRACE, CandidateSelector
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
@@ -208,7 +208,7 @@ def replay(
             settings.cooldown_seconds or settings.window_seconds,
             clock=clock,
             whitelist=whitelist,
-            login_grace_seconds=login_grace(settings.window_seconds),
+            login_grace_seconds=LOGIN_GRACE,
         )
 
         correlator = LongTermCorrelator(
@@ -229,6 +229,7 @@ def replay(
             window_seconds=settings.window_seconds,
             interval=settings.interval_seconds,
             clock=clock,
+            pending=selector.has_waiting,
         )
         interval = monitor.interval
         next_tick = clock.now + interval
@@ -241,8 +242,9 @@ def replay(
                 next_tick += interval
             clock.now = moment
             correlator.observe(event.line)
+            selector.observe(event.line)
             monitor.add_line(event.line)
-        end = clock.now + settings.window_seconds + interval
+        end = clock.now + max(settings.window_seconds, 2 * LOGIN_GRACE) + 2 * interval
         while next_tick <= end:
             clock.now = next_tick
             monitor.tick()

@@ -311,3 +311,22 @@ def test_a_successful_login_does_not_hide_an_attack() -> None:
     correlator.observe(accepted(SLOW_IP, "root"))  # and then guesses the password
 
     assert set(correlator.findings()) == {SLOW_IP}
+
+
+@pytest.mark.parametrize("accounts", [["bob"], ["bob", "eve", "dan", "ana", "leo"]])
+def test_own_accounts_do_not_empty_the_evidence_of_an_attack(accounts: list[str]) -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    start = "Dec  8 10:00:00 srv sshd[1]:"
+    for _ in range(12):
+        correlator.observe(failed(SLOW_IP, "root"))
+        for user in accounts:
+            for port in range(5):
+                line = f"{start} Failed publickey for {user} from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
+                for _ in range(6):
+                    correlator.observe(line)
+        for user in accounts:
+            correlator.observe(accepted(SLOW_IP, user))
+        clock.now += 600
+
+    assert correlator.findings()[SLOW_IP].lines

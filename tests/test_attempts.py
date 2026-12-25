@@ -1,16 +1,23 @@
 """Counting login attempts, not lines: who gets blocked and who does not."""
 
+import time
 from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
+from hawksift.adapters.database import DatabaseManager
 from hawksift.bench.evaluation import ReplaySettings, replay
 from hawksift.bench.generator import LogEvent
 from hawksift.domain.models import SeverityEnum
 from hawksift.services.attempts import AttemptCounter, count_attempts
-from hawksift.services.candidates import login_grace
+from hawksift.services.candidates import LOGIN_GRACE, CandidateSelector
+from hawksift.services.collector import collect_suspicious_logs
+from hawksift.services.cycle import run_analysis_cycle
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
 from hawksift.services.log_lines import parse_line
+from hawksift.services.monitor import WindowMonitor
 
 IP = "203.0.113.9"
 START = datetime(2026, 12, 25, 10)
@@ -119,8 +126,135 @@ def test_the_wait_never_loses_an_attack(window: int, delay: float) -> None:
     assert is_blocked(steps, ReplaySettings(window_seconds=window))
 
 
-def test_the_wait_depends_on_the_window() -> None:
-    assert [login_grace(seconds) for seconds in (5, 30, 40, 60, 600)] == [0, 0, 10, 30, 30]
+def guesses(port: int, users: list[str]) -> list[Step]:
+    return [wrong(index / 10, port, user) for index, user in enumerate(users)]
+
+
+@pytest.mark.parametrize("users", [["root"] * 8, [f"u{n}" for n in range(9)]])
+def test_an_own_account_on_the_same_port_does_not_forgive_other_users(users: list[str]) -> None:
+    steps = [*guesses(7, users), wrong(2, 7, "bob"), login(3, 8, "bob")]
+
+    assert is_blocked(steps, ReplaySettings(slow_threshold=1000))
+
+
+def test_many_users_from_the_same_port_are_many_attempts() -> None:
+    steps = [(float(n), f"Invalid user u{n} from {IP} port 7") for n in range(50)]
+
+    assert is_blocked(steps, ReplaySettings(slow_threshold=1000))
+
+
+def test_one_failure_of_another_user_does_not_reduce_the_evidence() -> None:
+    steps = [wrong(0, 1, "root"), wrong(5, 1, "root"), wrong(39, 2, "root"), wrong(65, 3, "admin")]
+
+    assert is_blocked(steps, ReplaySettings(min_severity=SeverityEnum.HIGH))
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Watch:
+    """The monitoring loop with a simulated clock and an analyzer that can be slow or fail."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.clock = Clock()
+        self.analyzer = MagicMock()
+        self.selector = CandidateSelector(
+            DatabaseManager(str(tmp_path / "threats.db")),
+            threshold=3,
+            cooldown_seconds=60,
+            clock=self.clock,
+            login_grace_seconds=LOGIN_GRACE,
+        )
+        self.monitor = WindowMonitor(
+            lambda lines: run_analysis_cycle(lines, self.selector, self.analyzer),
+            window_seconds=60,
+            clock=self.clock,
+            pending=self.selector.has_waiting,
+        )
+
+    def add(self, steps: list[Step]) -> None:
+        for second, message in steps:
+            self.clock.now = max(self.clock.now, second)
+            line = syslog(second, message)
+            self.selector.observe(line)
+            self.monitor.add_line(line)
+
+    def idle_until(self, second: float) -> None:
+        while self.clock.now < second:
+            self.clock.now += 1
+            self.monitor.tick()
+
+    def analyzed(self) -> list[str]:
+        return [ip for call in self.analyzer.process.call_args_list for ip in call.args[0]]
+
+
+SHORT_ATTACK = [wrong(5, 1, "root"), wrong(6, 1, "root"), wrong(7, 1, "root")]
+
+
+def test_a_slow_analysis_of_another_ip_does_not_lose_the_waiting_one(tmp_path: Path) -> None:
+    watch = Watch(tmp_path)
+    other = "198.51.100.20"
+
+    def slow(_logs: object) -> dict[str, list[str]]:
+        watch.clock.now += 75  # longer than the window
+        return {"actions": []}
+
+    watch.analyzer.process.side_effect = slow
+    watch.add(SHORT_ATTACK)
+    watch.add([(8, f"Failed password for u{n} from {other} port {n} ssh2") for n in range(9)])
+    watch.idle_until(300)
+
+    assert watch.analyzed() == [other, IP]
+
+
+def test_a_failed_analysis_is_retried_after_the_wait(tmp_path: Path) -> None:
+    watch = Watch(tmp_path)
+    watch.analyzer.process.side_effect = [RuntimeError("database is locked"), {"actions": []}]
+    watch.add(SHORT_ATTACK)
+    watch.idle_until(300)
+
+    assert watch.analyzed() == [IP, IP]
+    assert not watch.selector.has_waiting()
+
+
+def test_a_login_during_the_wait_ends_it(tmp_path: Path) -> None:
+    watch = Watch(tmp_path)
+    watch.add([wrong(5, 1), wrong(6, 1), wrong(7, 1)])
+    watch.idle_until(20)
+    assert watch.selector.has_waiting()
+
+    watch.add([login(21, 2)])
+    assert not watch.selector.has_waiting()
+    watch.idle_until(300)
+    assert watch.analyzed() == []
+
+
+def test_a_login_of_another_user_does_not_end_the_wait(tmp_path: Path) -> None:
+    watch = Watch(tmp_path)
+    watch.add(SHORT_ATTACK)
+    watch.idle_until(20)
+    watch.add([login(21, 2, "bob")])
+    watch.idle_until(300)
+
+    assert watch.analyzed() == [IP]
+
+
+def test_many_logins_do_not_make_the_collection_slow() -> None:
+    lines = []
+    for port in range(1, 8000):
+        lines.append(syslog(0, wrong(0, port, "root")[1]))
+        lines.append(syslog(0, login(0, port, "bob")[1]))
+
+    start = time.perf_counter()
+    grouped = collect_suspicious_logs(lines)
+
+    assert time.perf_counter() - start < 3  # it was quadratic
+    assert len(grouped[IP]) == 7999
 
 
 @pytest.mark.parametrize(
@@ -130,6 +264,7 @@ def test_the_wait_depends_on_the_window() -> None:
         (agent(0, 1, keys=5), 1),
         ([*agent(0, 1, keys=3), wrong(2, 1, "jaun")], 1),
         ([wrong(0, 1), wrong(1, 1), wrong(2, 2)], 3),
+        ([*typo(0, 1, "a"), *typo(4, 1, "b")], 2),
         ([(0, f"banner exchange: Connection from {IP} port 1: invalid format")], 1),
         (
             [(0, f"message repeated 4 times: [ Failed password for root from {IP} port 1 ssh2]")],

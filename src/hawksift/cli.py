@@ -32,7 +32,7 @@ from hawksift.providers import (
     parse_llm_spec,
 )
 from hawksift.services.analyzer import SOCAnalyzer
-from hawksift.services.candidates import CandidateSelector, login_grace
+from hawksift.services.candidates import LOGIN_GRACE, CandidateSelector
 from hawksift.services.collector import UnknownFormatNotice
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
@@ -427,7 +427,7 @@ def watch_main(argv: list[str]) -> int:
         args.threshold,
         resolve_cooldown(args),
         whitelist=whitelist,
-        login_grace_seconds=login_grace(args.window_seconds),
+        login_grace_seconds=LOGIN_GRACE,
     )
     rollback = RollbackWorker(database, firewall)
     tailer = build_tailer(args)
@@ -437,6 +437,7 @@ def watch_main(argv: list[str]) -> int:
     monitor = WindowMonitor(
         lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator, unknown_format),
         window_seconds=args.window_seconds,
+        pending=selector.has_waiting,
     )
     rollback.start()
     previous_handlers = install_signal_handlers(rollback)
@@ -447,6 +448,7 @@ def watch_main(argv: list[str]) -> int:
         for line in tailer.follow(on_idle=monitor.tick):
             check_log_is_safe(line)
             correlator.observe(line)
+            selector.observe(line)
             monitor.add_line(line)
     except (GracefulShutdown, KeyboardInterrupt):
         LOGGER.info("SOC stopped")

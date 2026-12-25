@@ -19,6 +19,9 @@ class WindowMonitor:
     goes idle): otherwise an attack that arrives all at once followed by silence would
     never be analyzed.
 
+    With an empty window there is no analysis, unless ``pending`` says that some IP from
+    earlier is still waiting for one.
+
     A failing cycle is logged and does not stop monitoring: it is retried after
     ``interval`` with the lines still in the window.
     """
@@ -29,6 +32,7 @@ class WindowMonitor:
         window_seconds: float,
         interval: float | None = None,
         clock: Callable[[], float] = time.monotonic,
+        pending: Callable[[], bool] = lambda: False,
     ) -> None:
         if interval is None:
             # Every line must be analyzed before it leaves the window: with a fixed 10 s
@@ -42,6 +46,7 @@ class WindowMonitor:
         self.window_seconds = window_seconds
         self.interval = interval
         self._clock = clock
+        self._pending = pending
         self._recent: deque[tuple[float, str]] = deque()
         self._last_check = clock()
 
@@ -58,7 +63,7 @@ class WindowMonitor:
         if now - self._last_check < self.interval:
             return
         self._last_check = now
-        if not self._recent:
+        if not self._recent and not self._pending():
             return
         try:
             self._cycle([line for _, line in self._recent])

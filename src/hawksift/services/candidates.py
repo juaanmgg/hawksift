@@ -6,33 +6,25 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from hawksift.adapters.database import DatabaseManager
-from hawksift.services.attempts import count_attempts
+from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, count_attempts
 from hawksift.services.log_lines import LineKind, parse_line
 from hawksift.services.whitelist import Whitelist
 
 LOGGER = logging.getLogger(__name__)
 
-MAX_LOGIN_GRACE = 30.0
-
-
-def login_grace(window_seconds: float) -> float:
-    """Seconds to wait for a successful login: 30, or less with a short window.
-
-    The last failure must still be in the window when the wait ends (an analysis runs every
-    10 s at most), so with windows of 30 s or less there is no wait.
-    """
-    return min(MAX_LOGIN_GRACE, max(0.0, window_seconds - 30))
+LOGIN_GRACE = 30.0
 
 
 @dataclass
 class _Waiting:
     """An IP that may be a person about to get the password right."""
 
+    user: str | None
     lines: list[str]
     attempts: int
-    last_failure: str
     since: float
     updated: float
+    ready: bool = False
 
 
 class CandidateSelector:
@@ -45,7 +37,8 @@ class CandidateSelector:
 
     The threshold counts login attempts, not lines (see ``attempts``). If they are few and
     all for the same user, the IP waits ``login_grace_seconds`` after the last one (twice
-    that at most): the collector leaves out those failures if the login succeeds.
+    that at most), and a successful login ends the wait. Its lines are kept meanwhile, since
+    they may leave the window, and until ``mark_sent`` confirms that they were analyzed.
     """
 
     def __init__(
@@ -93,41 +86,54 @@ class CandidateSelector:
             return True
         return False
 
+    def observe(self, line: str) -> None:
+        """Ends the wait of an IP whose user logs in (every line, not only suspicious ones)."""
+        if not self._waiting or "Accepted " not in line:
+            return
+        parsed = parse_line(line)
+        if parsed is None or parsed.kind is not LineKind.SSH_SUCCESS:
+            return
+        waiting = self._waiting.get(parsed.ip)
+        if (
+            waiting is not None
+            and not waiting.ready
+            and waiting.user == parsed.user
+            and waiting.attempts <= MAX_FORGIVEN_ATTEMPTS
+        ):
+            del self._waiting[parsed.ip]
+
+    def has_waiting(self) -> bool:
+        """Whether an analysis is pending even if no line is left in the window."""
+        return bool(self._waiting)
+
     def _after_grace(self, ip: str, lines: Sequence[str], now: float) -> list[str] | None:
         """Lines to analyze, or ``None`` if the IP is below the threshold or must wait."""
-        parsed = [found for line in lines if (found := parse_line(line)) is not None]
-        attempts = count_attempts(parsed)
         waiting = self._waiting.get(ip)
-        if waiting is not None and waiting.last_failure not in lines:
-            # The collector left it out: the login succeeded.
-            del self._waiting[ip]
-            waiting = None
+        merged = list(lines)
+        if waiting is not None:
+            kept = set(waiting.lines)
+            merged = waiting.lines + [line for line in lines if line not in kept]
+        parsed = [found for line in merged if (found := parse_line(line)) is not None]
+        attempts = count_attempts(parsed)
         if waiting is None and attempts < self.threshold:
             return None
-        failures = [
-            line
-            for line in lines
-            if (found := parse_line(line)) is not None and found.kind is LineKind.SSH_FAILURE
-        ]
         users = {found.user for found in parsed if found.kind is LineKind.SSH_FAILURE}
-        if not self.login_grace_seconds or len(users) != 1 or attempts >= 2 * self.threshold:
-            self._waiting.pop(ip, None)
-            return list(lines)
+        may_be_a_person = len(users) == 1 and attempts < 2 * self.threshold
         if waiting is None:
-            waiting = _Waiting(list(lines), attempts, failures[-1], now, now)
-            self._waiting[ip] = waiting
-        elif failures[-1] != waiting.last_failure:
-            waiting.last_failure, waiting.updated = failures[-1], now
-        if attempts > waiting.attempts:
-            waiting.lines, waiting.attempts = list(lines), attempts
-        if (
-            now - waiting.updated < self.login_grace_seconds
-            and now - waiting.since < 2 * self.login_grace_seconds
-        ):
+            if not self.login_grace_seconds or not may_be_a_person:
+                return merged
+            self._waiting[ip] = _Waiting(users.pop(), merged, attempts, now, now)
             return None
-        del self._waiting[ip]
-        # Some of its attempts may have left the window during the wait.
-        return waiting.lines
+        if attempts > waiting.attempts:
+            waiting.updated = now
+        waiting.lines, waiting.attempts = merged, attempts
+        waiting.ready = (
+            waiting.ready
+            or not may_be_a_person
+            or now - waiting.updated >= self.login_grace_seconds
+            or now - waiting.since >= 2 * self.login_grace_seconds
+        )
+        return merged if waiting.ready else None
 
     def select(
         self, grouped: Mapping[str, Sequence[str]], min_lines: int | None = None
@@ -140,14 +146,15 @@ class CandidateSelector:
         now = self._clock()
         self._purge_expired(now)
         selected: dict[str, list[str]] = {}
-        if min_lines is None:
-            for ip in [ip for ip in self._waiting if ip not in grouped]:
-                del self._waiting[ip]
-        for ip, logs in grouped.items():
-            if min_lines is not None:
+        if min_lines is not None:
+            for ip, logs in grouped.items():
                 if len(logs) >= min_lines and not self._is_exempt(ip, now):
                     selected[ip] = list(logs)
-            elif not self._is_exempt(ip, now) and (lines := self._after_grace(ip, logs, now)):
+            return selected
+        for ip in dict.fromkeys([*grouped, *self._waiting]):
+            if self._is_exempt(ip, now):
+                self._waiting.pop(ip, None)
+            elif lines := self._after_grace(ip, grouped.get(ip, ()), now):
                 selected[ip] = lines
         return selected
 
@@ -156,3 +163,4 @@ class CandidateSelector:
         now = self._clock()
         for ip in ips:
             self._last_sent[ip] = now
+            self._waiting.pop(ip, None)

@@ -57,6 +57,16 @@ def test_a_missing_tool_is_a_failure(check: ModuleType, monkeypatch: pytest.Monk
     assert check.main(["lint"]) == 1
 
 
+def test_the_code_checked_is_the_one_in_this_checkout(
+    check: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = f"import hawksift; assert hawksift.__path__[0].startswith({str(ROOT)!r})"
+    monkeypatch.setitem(check.CHECKS, "benchmark", [check.sys.executable, "-c", code])
+
+    assert check.ENV["PYTHONPATH"] == str(ROOT / "src")
+    assert check.main(["benchmark"]) == 0
+
+
 def test_an_unknown_name_runs_nothing(check: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = fake_run(monkeypatch, check, failing="")
 

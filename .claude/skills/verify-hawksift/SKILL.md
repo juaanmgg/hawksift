@@ -17,7 +17,8 @@ python scripts/verify.py   # installs the package in a new environment and uses 
 ```
 
 `verify.py` gives HawkSift a PATH with nothing but a fake `ufw`, so it never touches the real
-firewall. It needs PyPI to install the package. It is ready when
+firewall. It needs PyPI to install the package, and HawkSift itself
+asks ipwhois.app for the country of the test IPs (documentation addresses). It is ready when
 the output says `Monitoring log file`, and it waits for that by itself.
 
 ## What it proves
@@ -26,18 +27,19 @@ the output says `Monitoring log file`, and it waits for that by itself.
 | --- | --- | --- |
 | Detect and block | `hawksift --log FILE --auto-block` | One `prepend deny from IP` call and one row with `active = 1` |
 | Not blocking the wrong IP | `--whitelist FILE`; an IP written in a user name | No call and no row for that IP |
-| Try without blocking | `--dry-run` | `Simulated action` in the output, no calls and no rows |
-| Undo | The block expires, with HawkSift running or stopped | One `delete deny from IP` call and `active = 0` |
-| Measure | `hawksift evaluate` | Recall 1.0 with the heuristic engine |
+| Watch without blocking | No option, or `--dry-run` | `Simulated action` in the output, no calls and no rows |
+| Undo | The block expires, with HawkSift running or stopped | 24 h of ban; then one `delete deny from IP` call and `active = 0` |
+| Measure | `hawksift evaluate` | No figure worse than `bench/baseline.json` |
 
-It also checks the installed version, that a failing `ufw` leaves no active row, that SIGTERM
+It also checks the installed version, that no row is left when `ufw` cannot block, that SIGTERM
 ends with code 0 and that no unexpected traceback is printed.
 
 ## Evidence
 
 The last line gives the directory (`--out DIR` chooses a new one): `hawksift.log` is what it
 printed, `ufw-calls.txt` has each call to the firewall, and `threats.db` and `auth.log` are
-the database and the log. `dry-run/` has the same for that mode. Read them; do not stop at the PASS lines. In the PR write only
+the database and the log. `dry-run/` and
+`no-option/` have the same for those modes. Read them; do not stop at the PASS lines. In the PR write only
 "verify: N of N passed", or what failed and why.
 
 ## A new behavior

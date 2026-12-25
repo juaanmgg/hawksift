@@ -10,7 +10,6 @@ nothing but a fake ``ufw``. Linux and macOS only. Uses only the standard library
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import signal
@@ -21,14 +20,14 @@ import tempfile
 import time
 import venv
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TIMEOUT = 75.0  # the rollback looks for expired blocks every 60 s
 
 ATTACKER = "203.0.113.50"
-PROTECTED = "198.51.100.7"
+PROTECTED = ("198.51.100.7", "192.0.2.200")  # by range and by address
 INJECTED = "192.0.2.1"
 INJECTOR = "203.0.113.60"
 LAST = "203.0.113.70"
@@ -57,7 +56,7 @@ class Run:
         out.mkdir(exist_ok=True)
         for path in (self.calls, self.log, self.output):
             path.touch()
-        self.whitelist.write_text("198.51.100.0/24\n", encoding="utf-8")
+        self.whitelist.write_text("198.51.100.0/24\n192.0.2.200\n", encoding="utf-8")
         self.env = {
             "PATH": str(self.bin),  # nothing else, so the real ufw cannot be found
             "HAWKSIFT_UFW_CALLS": str(self.calls),
@@ -93,14 +92,14 @@ class Run:
             text=True,
         )
 
-    def start(self, mode: str) -> subprocess.Popen[bytes]:
+    def start(self, *mode: str) -> subprocess.Popen[bytes]:
         """Starts monitoring and waits until it has opened the log."""
         seen = self.printed().count("Monitoring log file")
         with self.output.open("ab") as output:
             process = subprocess.Popen(
                 [
                     *(str(self.hawksift), "--log", str(self.log), "--db", str(self.db)),
-                    *("--whitelist", str(self.whitelist), mode),
+                    *("--whitelist", str(self.whitelist), *mode),
                 ],
                 env=self.env,
                 cwd=self.out,
@@ -108,11 +107,14 @@ class Run:
                 stderr=subprocess.STDOUT,
                 shell=False,
             )
-        started = wait_until(lambda: self.printed().count("Monitoring log file") > seen)
-        if not started or process.poll() is not None:
+        try:
+            started = wait_until(lambda: self.printed().count("Monitoring log file") > seen)
+            time.sleep(1)  # the message comes just before it opens the log and goes to its end
+            if not started or process.poll() is not None:
+                raise SystemExit(f"HawkSift did not start: see {self.output}")
+        except BaseException:  # the caller cannot stop it yet, not even after Ctrl+C
             process.kill()
-            raise SystemExit(f"HawkSift did not start: see {self.output}")
-        time.sleep(1)  # the message comes just before it opens the log and goes to its end
+            raise
         return process
 
     def printed(self) -> str:
@@ -132,6 +134,12 @@ class Run:
     def rule_calls(self, action: str, ip: str) -> int:
         return self.ufw().count(f"{action} deny from {ip} to any")
 
+    def touched(self, *ips: str) -> bool:
+        """Whether any of ``ips`` got to the firewall or to the database."""
+        return any(ip in call.split() for ip in ips for call in self.ufw()) or any(
+            self.rows(ip) for ip in ips
+        )
+
     def rows(self, ip: str) -> list[int]:
         """The ``active`` column of each row about ``ip``."""
         if not self.db.exists():
@@ -142,6 +150,15 @@ class Run:
             return [active for (active,) in found]
         finally:
             connection.close()
+
+    def hours_left(self, ip: str) -> float:
+        connection = sqlite3.connect(self.db)
+        try:
+            query = "SELECT expires_at FROM threats WHERE ip = ?"
+            expires_at = datetime.fromisoformat(connection.execute(query, (ip,)).fetchone()[0])
+        finally:
+            connection.close()
+        return (expires_at - datetime.now(timezone.utc)).total_seconds() / 3600
 
     def expire(self, ip: str) -> None:
         connection = sqlite3.connect(self.db)
@@ -185,54 +202,59 @@ def check_health(run: Run) -> None:
     run.record("--help works", shown.returncode == 0 and "--auto-block" in shown.stdout)
 
 
-def check_blocking(run: Run, simulated: Run) -> None:
-    """The same attack against ``--auto-block`` and, for the whole time, ``--dry-run``."""
-    dry = simulated.start("--dry-run")
-    process = None
+def check_blocking(run: Run, watched: dict[str, Run]) -> None:
+    """The same attack with ``--auto-block`` and, for the whole time, in the modes that watch."""
+    started: list[subprocess.Popen[bytes]] = []
     try:
-        process = run.start("--auto-block")
-        simulated.attack(ATTACKER)
+        started += [other.start(*mode.split()) for mode, other in watched.items()]
+        started.append(run.start("--auto-block"))
+        for other in watched.values():
+            other.attack(ATTACKER)
         # They go together: once the last one is blocked, the others had their chance.
-        run.attack(PROTECTED)
+        for ip in PROTECTED:
+            run.attack(ip)
         run.attack(INJECTOR, user=f"invalid user x from {INJECTED}")
         run.attack(ATTACKER)
         done = wait_until(lambda: 1 in run.rows(ATTACKER) and 1 in run.rows(INJECTOR))
-        run.record(
-            "an attack ends in one ufw rule and one active row",
-            done and run.rule_calls("prepend", ATTACKER) == 1 and run.rows(ATTACKER) == [1],
-        )
+        run.record("the block lasts 24 h", done and 23.9 < run.hours_left(ATTACKER) <= 24)
         broken = run.out / "broken"
         broken.touch()
         run.attack(LAST)
         failed = wait_until(lambda: run.rule_calls("prepend", LAST) > 0)
         time.sleep(1)
-        run.record("if ufw fails, no active row is left", failed and 1 not in run.rows(LAST))
+        run.record("if ufw cannot block, no active row is left", failed and not run.rows(LAST))
         broken.unlink()
         run.expire(ATTACKER)
+        undone = wait_until(lambda: run.rows(ATTACKER) == [0])
+        time.sleep(1)  # the rest of the same pass
         run.record(
             "an expired block is removed from ufw and from the database",
-            wait_until(lambda: run.rows(ATTACKER) == [0])
-            and run.rule_calls("delete", ATTACKER) == 1,
+            undone and run.rule_calls("delete", ATTACKER) == 1,
         )
         run.record(
-            "an IP in the whitelist is not blocked",
-            done and not any(PROTECTED in call for call in run.ufw()) and not run.rows(PROTECTED),
+            "a block that has not expired stays",
+            run.rows(INJECTOR) == [1] and run.rule_calls("delete", INJECTOR) == 0,
         )
         run.record(
-            "an IP written inside a user name is not blocked",
-            done
-            and run.rule_calls("prepend", INJECTOR) == 1
-            and not any(INJECTED in call for call in run.ufw())
-            and not run.rows(INJECTED),
+            "each attack ends in one ufw rule and one row",
+            all(
+                run.rule_calls("prepend", ip) == 1 and len(run.rows(ip)) == 1
+                for ip in (ATTACKER, INJECTOR)
+            ),
         )
-        run.record("--dry-run reports the attack", "Simulated action" in simulated.printed())
+        run.record("the IPs in the whitelist are not blocked", done and not run.touched(*PROTECTED))
         run.record(
-            "--dry-run does not call ufw or save a row",
-            dry.poll() is None and not (simulated.ufw() or simulated.rows(ATTACKER)),
+            "an IP written inside a user name is not blocked", done and not run.touched(INJECTED)
         )
+        for mode, other in watched.items():
+            name = mode or "no option"
+            run.record(f"{name}: reports the attack", "Simulated action" in other.printed())
+            quiet = not (other.ufw() or other.touched(ATTACKER))
+            run.record(f"{name}: does not call ufw or save a row", quiet)
+        run.record("nothing stopped by itself", all(one.poll() is None for one in started))
     finally:
-        codes = [stop(started) for started in (process, dry) if started is not None]
-    run.record("SIGTERM ends it with code 0", codes == [0, 0])
+        codes = [stop(process) for process in started]
+    run.record("SIGTERM ends it with code 0", not any(codes))
 
 
 def check_restart(run: Run) -> None:
@@ -249,10 +271,10 @@ def check_restart(run: Run) -> None:
 
 
 def check_benchmark(run: Run) -> None:
-    shown = run.command("evaluate", "--seed", "42", "--hours", "6", "--json")
-    (run.out / "benchmark.json").write_text(shown.stdout, encoding="utf-8")
-    ok = shown.returncode == 0
-    run.record("the benchmark finds every attacker", ok and json.loads(shown.stdout)["recall"] == 1)
+    baseline = ["--baseline", str(ROOT / "bench" / "baseline.json")]
+    shown = run.command("evaluate", "--seed", "42", "--hours", "6", *baseline)
+    (run.out / "benchmark.txt").write_text(shown.stdout + shown.stderr, encoding="utf-8")
+    run.record("the benchmark is not worse than the baseline", shown.returncode == 0)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -270,14 +292,17 @@ def main(argv: list[str] | None = None) -> int:
     results: dict[str, bool] = {}
     with tempfile.TemporaryDirectory(prefix="hawksift-install-") as work:
         run = Run(out, Path(work), results)
-        simulated = Run(out / "dry-run", Path(work), results)
+        watched = {
+            "": Run(out / "no-option", Path(work), results),
+            "--dry-run": Run(out / "dry-run", Path(work), results),
+        }
         run.install()
         check_health(run)
-        check_blocking(run, simulated)
+        check_blocking(run, watched)
         check_restart(run)
         check_benchmark(run)
         # HawkSift prints one on purpose for each ufw failure, and only LAST had one.
-        output = run.printed() + simulated.printed()
+        output = "".join(one.printed() for one in (run, *watched.values()))
         run.record(
             "no unexpected traceback in the output",
             output.count("Traceback") == output.count("Could not run the UFW command") == 1,

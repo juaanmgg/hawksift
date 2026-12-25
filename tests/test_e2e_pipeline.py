@@ -1,6 +1,8 @@
 import sqlite3
 from unittest.mock import MagicMock
 
+import pytest
+
 from hawksift.adapters.database import DatabaseManager
 from hawksift.adapters.firewall.base import FirewallAdapter
 from hawksift.adapters.geo import GeoIPProvider
@@ -98,7 +100,10 @@ def test_analyzer_processes_firewall_failure_without_persisting() -> None:
     database.record_threat.assert_not_called()
 
 
-def test_dry_run_never_touches_firewall_database_or_geoip() -> None:
+@pytest.mark.parametrize("mode", [{}, {"auto_block": True, "dry_run": True}])
+def test_without_opting_in_nothing_touches_firewall_database_or_geoip(
+    mode: dict[str, bool],
+) -> None:
     detector = MagicMock()
     detector.analyze.return_value = ThreatReport(
         threats=[ThreatItem(ip="198.51.100.9", type="Scanner", severity=SeverityEnum.HIGH)]
@@ -115,8 +120,7 @@ def test_dry_run_never_touches_firewall_database_or_geoip() -> None:
         geoip=geoip,
         whitelist=set(),
         ban_time_hours=1,
-        auto_block=True,
-        dry_run=True,
+        **mode,
     )
 
     result = analyzer.process({"198.51.100.9": ["Failed password from 198.51.100.9"]})

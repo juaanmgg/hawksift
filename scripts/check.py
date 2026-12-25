@@ -8,6 +8,7 @@ Uses only the standard library.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import sysconfig
@@ -41,9 +42,13 @@ CHECKS: dict[str, list[str]] = {
 }
 
 
+# Lint, types and tests read this checkout, so the benchmark must not measure another one.
+ENV = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+
+
 def passes(command: list[str]) -> bool:
     try:
-        return subprocess.run(command, cwd=ROOT, check=False, shell=False).returncode == 0
+        return subprocess.run(command, cwd=ROOT, env=ENV, check=False, shell=False).returncode == 0
     except OSError as error:
         print(f"Cannot run {command[0]}: {error}", file=sys.stderr)
         return False

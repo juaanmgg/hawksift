@@ -44,7 +44,8 @@ class UnknownFormatNotice:
         self._given = True
         LOGGER.warning(
             "Some suspicious lines are not analyzed: their format is unknown or ambiguous, so "
-            "their IP cannot be trusted. Known formats: sshd, Apache/Nginx access and error logs"
+            "their IP cannot be trusted. Known formats: sshd through syslog or the journal, "
+            "Apache/Nginx access logs and the Apache error log"
         )
 
 

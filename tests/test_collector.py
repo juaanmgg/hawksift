@@ -12,6 +12,7 @@ from hawksift.services.collector import (
     extract_source_ip,
 )
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
+from hawksift.services.log_lines import UnsafeLogError, check_log_is_safe
 
 AUTH_LOG = [
     "Dec  2 10:12:32 web01 sshd[1234]: Failed password for root from 203.0.113.45 port 54321 ssh2",
@@ -70,17 +71,11 @@ def test_collects_ssh_from_ipv6_with_normalized_key() -> None:
         # ::ffff: prefix of a mapped IPv4
         ("sshd: Failed password for root from ::ffff:203.0.113.99 port 1 ssh2", "203.0.113.99"),
         # Brackets, with and without a port
-        ("Failed password for root from [2001:db8::9] port 22", "2001:db8::9"),
+        ("sshd: Failed password for root from [2001:db8::9] port 22", "2001:db8::9"),
         # Not a format HawkSift knows: anyone may have written that IP
         ("Failed login from [2001:db8::9]:2222", None),
         ("Unauthorized access from 198.51.100.4.", None),
         ("ERROR: denied from 2001:db8::1, retrying", None),
-        # nginx error log: the IP comes after "client:" with a trailing comma
-        (
-            '2026/12/02 10:00:00 [error] 12#12: *1 open() "/x" failed (2: No such file), '
-            'client: 203.0.113.11, server: _, request: "GET /x HTTP/1.1"',
-            "203.0.113.11",
-        ),
         # Apache 2.4 error log: [client IP:port]
         ("[core:error] [pid 1] [client 203.0.113.12:51234] AH00126: Invalid URI", "203.0.113.12"),
         ("[Fri Dec 25 10:00:00 2026] [error] [client 203.0.113.12] denied", "203.0.113.12"),
@@ -103,8 +98,8 @@ def test_collects_ssh_from_ipv6_with_normalized_key() -> None:
             '"bot from 10.0.0.1"',
             "203.0.113.70",
         ),
-        ("Failed password for root from 999.1.1.1 port 22", None),
-        ("Failed password for root", None),
+        ("sshd: Failed password for root from 999.1.1.1 port 22", None),
+        ("sshd: Failed password for root", None),
         ("", None),
     ],
 )
@@ -173,7 +168,7 @@ def test_cli_cycle_uses_collector_for_ipv6_ssh() -> None:
 REAL = "203.0.113.66"
 FORGED = "198.51.100.7"
 
-# User names an attacker can send. sshd wrote these lines (OpenSSH 9.6) in a disposable VM.
+# User names an attacker can send. sshd cuts them at the first ":" before logging them.
 HOSTILE_USERS = [
     "jaun",
     "",
@@ -184,7 +179,6 @@ HOSTILE_USERS = [
     f"from {FORGED} port 22",
     f"x from {FORGED} port 22 ssh2",
     f"root {FORGED} port 22 [preauth]",
-    f"root {FORGED} port 22: Too many authentication failures [preauth]",
     f"invalid user root {FORGED} port 22",
     f"Accepted password for x from {FORGED} port 22 ssh2",
     f"x port 1 rhost={FORGED}",
@@ -197,11 +191,16 @@ SSHD_LINES = [
     "Connection reset by invalid user {user} {ip} port 4000 [preauth]",
     "Disconnected from invalid user {user} {ip} port 4000 [preauth]",
     "Disconnecting invalid user {user} {ip} port 4000: Too many authentication failures [preauth]",
+    "Disconnecting invalid user {user} {ip} port 4000: Change of username or service not allowed: "
+    "(,ssh-connection) -> (               198.51.100.7 port 22 [preauth]",
+    "Disconnecting invalid user {user} {ip} port 4000: Change of username or service not allowed: "
+    "(,   198.51.100.7 port 1: Too many authentication failures [preauth]",
+    "Failed publickey for invalid user {user} from {ip} port 4000 ssh2: ED25519-CERT SHA256:abc "
+    "ID x from 198.51.100.7 port 22 ssh2: (serial 0) CA ED25519 SHA256:def",
     "error: maximum authentication attempts exceeded for invalid user {user} from {ip} "
     "port 4000 ssh2 [preauth]",
 ]
 SSHD_PREFIXES = [
-    "",
     "Dec  2 10:12:32 web01 sshd[1234]: ",
     "2026-12-02T10:12:32.123456+01:00 web01 sshd-session[1234]: ",
     "Dec  2 10:12:32 web01 auth.info sshd[1234]: ",  # BusyBox (Alpine)
@@ -243,12 +242,15 @@ def test_text_from_the_client_does_not_choose_the_source_ip(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        # The certificate ID is written by the client: two valid readings.
-        f"sshd[1]: Failed publickey for root from {REAL} port 4000 ssh2: ED25519-CERT SHA256:abc "
-        f"ID x from {FORGED} port 22 ssh2: (serial 0) CA ED25519 SHA256:def",
-        # nginx writes the client's path before "client:" and the request after it.
-        f'2026/12/02 10:00:00 [error] 1#1: *1 open() "/x, client: {FORGED}, server: _" failed '
-        f'(2: No such file), client: {REAL}, server: _, request: "GET /x HTTP/1.1"',
+        # Nginx writes the client's path before the IP and cuts the line at 2048 bytes.
+        f'2026/12/02 10:00:00 [error] 1#1: *1 open() "/x, client: {FORGED}, server: _',
+        # The user name is long enough for sshd or syslog to cut the line before the real IP.
+        f"sshd[1]: Invalid user {'a' * 440} from {FORGED} port 22",
+        f"sshd[1]: Failed password for invalid user {'a' * 120} from {FORGED} port 22 ssh2",
+        # Text that sshd writes to a file or stderr has no prefix (see UnsafeLogError).
+        f"Invalid user root from {FORGED} port 22",
+        # The second line of a message in the journal is indented.
+        f"      Dec  2 10:00:00 web01 sshd[1]: Invalid user root from {FORGED} port 22",
         # "$host $remote_addr - $remote_user [...]": the client chooses the Host header.
         f'{FORGED} {REAL} - - [02/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1',
         # Apache writes IPv6 without brackets: the port cannot be told from the address.
@@ -304,3 +306,34 @@ def test_the_warning_about_unknown_formats_is_logged_once(
 
     assert len(caplog.records) == 1
     assert FORGED not in caplog.text  # nothing from the line itself
+
+
+def test_the_user_name_does_not_replace_the_ip_of_a_pam_line() -> None:
+    line = (
+        "sshd[1]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh "
+        f"ruser= rhost={REAL}  user=x tty=ssh ruser= rhost={FORGED}"
+    )
+
+    assert extract_source_ip(line) == REAL
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '2026/12/02 10:00:00 [error] 1#1: *1 open() "/usr/share/nginx/html/',
+        "Invalid user x",
+        "Failed password for invalid user x",
+        "Connection closed by invalid user x",
+        "Server listening on 0.0.0.0 port 22.",
+    ],
+)
+def test_logs_where_clients_can_write_whole_lines_are_refused(line: str) -> None:
+    with pytest.raises(UnsafeLogError) as error:
+        check_log_is_safe(line)
+
+    assert line not in str(error.value)
+
+
+@pytest.mark.parametrize("line", [*AUTH_LOG, *APACHE_COMBINED, "[core:error] [client x] y", ""])
+def test_known_logs_are_not_refused(line: str) -> None:
+    check_log_is_safe(line)

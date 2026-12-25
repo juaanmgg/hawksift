@@ -139,3 +139,12 @@ def test_a_half_written_line_is_dropped_when_the_file_is_rotated(tmp_path: Path)
         path.write_text("new\n", encoding="utf-8")
 
     assert _run(path, [_append(path, b"cut sho"), rotate]) == ["new\n"]
+
+
+def test_the_rest_of_a_line_half_written_at_startup_is_dropped(tmp_path: Path) -> None:
+    path = tmp_path / "auth.log"
+    path.write_bytes(b"old\nsshd[1]: Invalid user ")
+
+    lines = _run(path, [_append(path, b"x from 203.0.113.66"), _append(path, b" port 1\nnext\n")])
+
+    assert lines == ["next\n"]

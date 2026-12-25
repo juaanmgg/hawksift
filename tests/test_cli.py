@@ -77,9 +77,9 @@ def test_cli_cycle_collects_only_suspicious_lines() -> None:
 
     cli.run_analysis_cycle(
         [
-            "Failed password for root from 203.0.113.8 port 1 ssh2",
-            "Accepted password for root from 203.0.113.8 port 1 ssh2",
-            "Invalid user test from 198.51.100.4 port 1",
+            "sshd: Failed password for root from 203.0.113.8 port 1 ssh2",
+            "sshd: Accepted password for root from 203.0.113.8 port 1 ssh2",
+            "sshd: Invalid user test from 198.51.100.4 port 1",
         ],
         selector,
         MagicMock(),
@@ -87,8 +87,8 @@ def test_cli_cycle_collects_only_suspicious_lines() -> None:
 
     selector.select.assert_called_once_with(
         {
-            "203.0.113.8": ["Failed password for root from 203.0.113.8 port 1 ssh2"],
-            "198.51.100.4": ["Invalid user test from 198.51.100.4 port 1"],
+            "203.0.113.8": ["sshd: Failed password for root from 203.0.113.8 port 1 ssh2"],
+            "198.51.100.4": ["sshd: Invalid user test from 198.51.100.4 port 1"],
         }
     )
 
@@ -112,6 +112,33 @@ def test_cli_main_stops_cleanly_after_shutdown() -> None:
 
     assert result == 0
     worker_class.return_value.start.assert_called_once_with()
+    worker_class.return_value.stop.assert_called_once_with()
+
+
+def test_cli_stops_with_an_error_if_clients_can_write_whole_lines(
+    tmp_path, caplog: pytest.LogCaptureFixture
+) -> None:
+    forged = "Dec  2 10:00:00 web01 sshd[1]: Failed password for root from 198.51.100.7 port 1 ssh2"
+    tailer = MagicMock()
+    tailer.follow.return_value = iter(
+        ['2026/12/02 10:00:00 [error] 1#1: *1 open() "/usr/share/nginx/html/\n', *[forged] * 9]
+    )
+    with (
+        patch("hawksift.cli.setup_logging"),
+        patch("hawksift.cli.UfwAdapter") as firewall_class,
+        patch("hawksift.cli.LogTailer", return_value=tailer),
+        patch("hawksift.cli.RollbackWorker") as worker_class,
+        patch("hawksift.cli.run_analysis_cycle") as cycle,
+    ):
+        result = cli.main(
+            ["--log", "error.log", "--auto-block", "--db", str(tmp_path / "threats.db")]
+        )
+
+    assert result == 1
+    assert "Nginx error log" in caplog.text
+    assert "198.51.100.7" not in caplog.text
+    cycle.assert_not_called()
+    firewall_class.return_value.block_ip.assert_not_called()
     worker_class.return_value.stop.assert_called_once_with()
 
 

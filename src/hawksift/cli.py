@@ -37,6 +37,7 @@ from hawksift.services.collector import UnknownFormatNotice
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
+from hawksift.services.log_lines import UnsafeLogError, check_log_is_safe
 from hawksift.services.monitor import WindowMonitor
 from hawksift.services.rollback import RollbackWorker
 from hawksift.services.sanitizer import LogSanitizer
@@ -439,12 +440,16 @@ def watch_main(argv: list[str]) -> int:
     exit_code = 0
     try:
         for line in tailer.follow(on_idle=monitor.tick):
+            check_log_is_safe(line)
             correlator.observe(line)
             monitor.add_line(line)
     except (GracefulShutdown, KeyboardInterrupt):
         LOGGER.info("SOC stopped")
     except JournalUnavailableError as error:
         LOGGER.error("Cannot read the systemd journal: %s", error)
+        exit_code = 1
+    except UnsafeLogError as error:
+        LOGGER.error("Stopping, this log cannot be trusted: %s", error)
         exit_code = 1
     finally:
         rollback.stop()

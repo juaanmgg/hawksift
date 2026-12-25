@@ -164,8 +164,8 @@ def test_invalid_user_lines_and_other_lines() -> None:
     correlator.observe("Dec  8 10:00:00 srv sshd[1]: Invalid user pi from 203.0.113.30 port 4")
     correlator.observe(failed("203.0.113.30", "pi", invalid=True))
     correlator.observe('203.0.113.31 - - [08/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1')
-    correlator.observe("Failed password for root from nowhere port 4 ssh2")
-    correlator.observe("Accepted publickey for root from nowhere port 4 ssh2")
+    correlator.observe("sshd: Failed password for root from nowhere port 4 ssh2")
+    correlator.observe("sshd: Accepted publickey for root from nowhere port 4 ssh2")
 
     assert set(correlator.findings()) == {"203.0.113.30"}
 

@@ -32,7 +32,7 @@ from hawksift.providers import (
     parse_llm_spec,
 )
 from hawksift.services.analyzer import SOCAnalyzer
-from hawksift.services.candidates import CandidateSelector
+from hawksift.services.candidates import CandidateSelector, login_grace
 from hawksift.services.collector import UnknownFormatNotice
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
@@ -143,7 +143,7 @@ def _add_long_term_options(parser: argparse.ArgumentParser) -> None:
         "--slow-threshold",
         type=_positive_integer,
         default=10,
-        help="SSH failures from one IP in the long window to treat it as a slow attack "
+        help="failed SSH attempts from one IP in the long window to treat it as a slow attack "
         "(default: 10)",
     )
     parser.add_argument(
@@ -423,7 +423,11 @@ def watch_main(argv: list[str]) -> int:
         min_severity=resolve_min_severity(args.min_severity),
     )
     selector = CandidateSelector(
-        database, args.threshold, resolve_cooldown(args), whitelist=whitelist
+        database,
+        args.threshold,
+        resolve_cooldown(args),
+        whitelist=whitelist,
+        login_grace_seconds=login_grace(args.window_seconds),
     )
     rollback = RollbackWorker(database, firewall)
     tailer = build_tailer(args)

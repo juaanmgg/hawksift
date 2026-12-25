@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TypeVar
 
+from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, AttemptCounter
 from hawksift.services.log_lines import LineKind, parse_line
 
 LOGGER = logging.getLogger(__name__)
@@ -39,9 +40,26 @@ class LongTermFinding:
 
 @dataclass
 class _IpState:
-    failures: deque[float] = field(default_factory=lambda: deque(maxlen=MAX_FAILURES_PER_IP))
-    samples: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP))
+    """Attempts (when and which user), sample lines (user and line) and last use of each user."""
+
+    failures: deque[tuple[float, str]] = field(
+        default_factory=lambda: deque(maxlen=MAX_FAILURES_PER_IP)
+    )
+    samples: deque[tuple[str, str]] = field(
+        default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP)
+    )
     users: dict[str, float] = field(default_factory=dict)
+    counter: AttemptCounter = field(default_factory=AttemptCounter)
+
+    def forgive(self, user: str) -> None:
+        """Forgets the failures of ``user`` before a successful login, if they are few."""
+        if sum(failed == user for _, failed in self.failures) > MAX_FORGIVEN_ATTEMPTS:
+            return
+        kept = [entry for entry in self.failures if entry[1] != user]
+        self.failures = deque(kept, maxlen=MAX_FAILURES_PER_IP)
+        samples = [entry for entry in self.samples if entry[0] != user]
+        self.samples = deque(samples, maxlen=MAX_SAMPLES_PER_IP)
+        self.users.pop(user, None)
 
 
 def _hours(seconds: float) -> str:
@@ -51,7 +69,8 @@ def _hours(seconds: float) -> str:
 class LongTermCorrelator:
     """Counts SSH failures per IP and per target user over ``long_window_seconds``.
 
-    - **Slow attack:** an IP with ``slow_threshold`` or more failures within the window.
+    - **Slow attack:** an IP with ``slow_threshold`` or more failed attempts within the
+      window. A successful login forgives a few failures of the same user before it.
     - **Distributed campaign:** a user that ``campaign_min_ips`` or more distinct IPs fail
       against; all those IPs are candidates. Excluded are those that logged in
       successfully within the window (an administrator who mistypes once) and those that
@@ -96,6 +115,8 @@ class LongTermCorrelator:
             self._successes[ip] = self._clock()
             self._successes.move_to_end(ip)
             self._evict(self._successes)
+            if state := self._states.get(ip):
+                state.forgive(parsed.user or "")
             return
         if parsed.kind is not LineKind.SSH_FAILURE:
             return
@@ -105,8 +126,9 @@ class LongTermCorrelator:
         if state is None:
             state = self._states[ip] = _IpState()
         self._states.move_to_end(ip)
-        state.failures.append(now)
-        state.samples.append(line.strip())
+        for _ in range(min(state.counter.add(parsed), MAX_FAILURES_PER_IP)):
+            state.failures.append((now, user))
+        state.samples.append((user, line.strip()))
         if user in state.users or len(state.users) < MAX_USERS_PER_IP:
             state.users[user] = now
         self._evict(self._states)
@@ -119,7 +141,7 @@ class LongTermCorrelator:
         horizon = now - self.long_window_seconds
         for ip in list(self._states):
             state = self._states[ip]
-            while state.failures and state.failures[0] < horizon:
+            while state.failures and state.failures[0][0] < horizon:
                 state.failures.popleft()
             state.users = {user: seen for user, seen in state.users.items() if seen >= horizon}
             if not state.failures:
@@ -159,13 +181,13 @@ class LongTermCorrelator:
             notes = []
             count = len(state.failures)
             if count >= self.slow_threshold:
-                span = state.failures[-1] - state.failures[0]
+                span = state.failures[-1][0] - state.failures[0][0]
                 every = span / max(count - 1, 1) / 60
                 notes.append(
                     f"Slow pattern: {count} SSH authentication failures from this IP in "
                     f"{_hours(span)} h (one every {every:.0f} min on average)."
                 )
-            if ip in campaign_ips and now - state.failures[0] >= self.grace_seconds:
+            if ip in campaign_ips and now - state.failures[0][0] >= self.grace_seconds:
                 size = max(campaign[user] for user in campaign.keys() & state.users.keys())
                 notes.append(
                     f"Distributed campaign: {size} distinct IPs are failing against the same "
@@ -173,7 +195,7 @@ class LongTermCorrelator:
                     f"({count} attempts)."
                 )
             if notes:
-                found[ip] = LongTermFinding(list(state.samples), " ".join(notes))
+                found[ip] = LongTermFinding([line for _, line in state.samples], " ".join(notes))
         return found
 
     def mark_reported(self, ips: Iterable[str]) -> None:

@@ -78,7 +78,7 @@ def test_cli_cycle_collects_only_suspicious_lines() -> None:
     cli.run_analysis_cycle(
         [
             "sshd: Failed password for root from 203.0.113.8 port 1 ssh2",
-            "sshd: Accepted password for root from 203.0.113.8 port 1 ssh2",
+            "sshd: Accepted password for juan from 203.0.113.8 port 1 ssh2",
             "sshd: Invalid user test from 198.51.100.4 port 1",
         ],
         selector,

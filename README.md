@@ -173,7 +173,11 @@ Arguments:
 - `--journal`: follow the systemd journal with `journalctl` instead of a file (mutually
   exclusive with `--log`).
 - `--journal-unit`: with `--journal`, only read this systemd unit; repeatable.
-- `--threshold`: minimum number of events per IP before asking the LLM (default: `3`).
+- `--threshold`: minimum number of events per IP before analyzing it (default: `3`). An
+  event is a login attempt or a suspicious web request, not a log line. When an IP has
+  fewer than twice that many attempts, all for the same user, HawkSift waits 30 s after the
+  last one: if the login succeeds, up to 5 failures are forgiven. The wait is shorter with a
+  `--window-seconds` below 60 and there is none at 30 or less.
 - `--window-seconds`: time window in which events are counted (default: `60`).
 - `--cooldown-seconds`: how long an IP already sent to the analyzer is not sent again,
   useful in simulation mode or with `--dry-run` (default: same as `--window-seconds`).
@@ -246,12 +250,13 @@ You don't need a powerful machine. Tiers by hardware, with the
 
 | Tier | `--llm` | Memory (RAM or VRAM) | Precision | Recall | False positives |
 | --- | --- | --- | --- | --- | --- |
-| No LLM | `heuristic` | None | 93.9 % | 100 % | 3 |
+| No LLM | `heuristic` | None | 97.9 % | 100 % | 1 |
 | Minimum | `ollama:phi4-mini` | ~3 GB, works without a GPU | 95.8 % | 100 % | 2 |
 | Recommended | `ollama:qwen3:8b` | ~6 GB, better with a GPU | 95.8 % | 100 % | 2 |
 
 With `phi4-mini` on CPU (i7-13700H, no GPU) each answer takes about 7 s; on a VPS with
 2 vCPUs it will be quite a bit slower, but the analysis does not block monitoring.
+The LLM figures were measured before HawkSift counted attempts instead of lines.
 `qwen3:8b` reasons before answering and takes about 15 s per call even on an RTX 4070.
 
 Every provider, Groq included, uses the same adapter: `POST /chat/completions` with a JSON
@@ -353,7 +358,8 @@ added. The failures column counts the cycles in which the LLM did not answer pro
 the heuristic engine decided: if it is not zero, those figures are not the LLM's alone.
 
 Figures with the heuristic engine (seed 42, 6 h, 80 IPs of which 46 are malicious), before
-and after the v0.4 long-window correlation:
+and after 0.4, which adds the long-window correlation and counts login attempts instead of
+lines:
 
 | Scenario | Type | IPs | Flagged in 0.3 | Flagged in 0.4 |
 | --- | --- | --- | --- | --- |
@@ -361,13 +367,13 @@ and after the v0.4 long-window correlation:
 | Web scan | malicious | 2 | 2 | 2 |
 | Slow brute force | malicious | 2 | 0 | 2 |
 | Distributed attack | malicious | 40 | 0 | 40 |
-| User who mistypes the password | legitimate | 2 | 2 | 2 |
+| User who mistypes the password | legitimate | 2 | 2 | 0 |
 | Visitor with broken links | legitimate | 1 | 1 | 1 |
 | Normal SSH and web | legitimate | 31 | 0 | 0 |
 
-Recall goes from 9 % to 100 % and precision from 57 % to 94 %, with the same 3 false
-positives (the two short-window traps, which the heuristic engine cannot tell apart).
-With seeds 1 to 6 the result is the same: 100 % recall and no new false positives.
+Recall goes from 9 % to 100 % and precision from 57 % to 98 %. The false positive left is a
+visitor who follows several broken links. With seeds 1, 7, 99 and 123, recall is also 100 %
+and precision is between 95.8 % and 97.9 %, with one or two false positives, all web visitors.
 
 With a local LLM on the same dataset:
 
@@ -375,7 +381,7 @@ With a local LLM on the same dataset:
 | --- | --- | --- | --- | --- | --- | --- |
 | `heuristic` (0.3) | 57.1 % | 8.7 % | 15.1 % | 3 | 0 | 0 |
 | `lmstudio:qwen3-4b-instruct-2507-mlx` (0.3, MacBook Air 8 GB) | 100 % | 8.7 % | 16.0 % | 0 | 11 | 0 |
-| `heuristic` (0.4) | 93.9 % | 100 % | 96.8 % | 3 | 0 | 0 |
+| `heuristic` (0.4) | 97.9 % | 100 % | 98.9 % | 1 | 0 | 0 |
 | `ollama:qwen3:4b-instruct` (0.4, RTX 4070) | 95.5 % | 91.3 % | 93.3 % | 2 | 31 | 6 |
 | `ollama:qwen3:8b` (0.4, RTX 4070, Spanish prompt) | 97.9 % | 100 % | 98.9 % | 1 | 31 | 0 |
 | `ollama:qwen3:8b` (0.4, RTX 4070, English prompt) | 95.8 % | 100 % | 97.9 % | 2 | 30 | 0 |
@@ -388,6 +394,10 @@ With a local LLM on the same dataset:
 | `ollama:llama3.2:3b` (0.4, RTX 4070, English prompt) | 94.1 % | 69.6 % | 80.0 % | 2 | 32 | 0 |
 | `ollama:gemma3:1b` (0.4, RTX 4070) | 94.6 % | 76.1 % | 84.3 % | 2 | 31 | 0 |
 | `ollama:qwen2.5:3b` (0.4, RTX 4070) | 100 % | 13.0 % | 23.1 % | 0 | 34 | 0 |
+
+The LLM rows were measured before HawkSift counted attempts instead of lines and waited for
+a successful login. That now happens before the LLM sees anything, so they need measuring
+again.
 
 Rows marked "English prompt" were measured after the data contract moved to English; the
 rest used the earlier Spanish system prompt. With the English prompt, `qwen3:8b` keeps

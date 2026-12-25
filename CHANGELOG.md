@@ -22,7 +22,7 @@ project uses [semantic versioning](https://semver.org/).
 - **The default analyzer is now the heuristic engine** (`--llm heuristic`), not Groq.
   HawkSift starts without a key or network and no log leaves the machine unless you choose
   an LLM. In the benchmark (seed 42) the heuristic engine detects every attack (100 %
-  recall, 93.9 % precision). If you used Groq, ask for it explicitly:
+  recall, 97.9 % precision). If you used Groq, ask for it explicitly:
 
   ```bash
   # Before (Groq was implicit)
@@ -76,6 +76,12 @@ project uses [semantic versioning](https://semver.org/).
   replace `ai_soc` with `hawksift`. The example Docker image is now called `hawksift`; its
   arguments do not change. The database and the whitelist remain compatible.
 
+- **`--threshold` and `--slow-threshold` count login attempts, not log lines.** sshd writes
+  two or three lines per attempt, so mistyping a user name once was enough to be blocked for
+  24 h. Several keys offered in one connection count as one attempt, and "message repeated 5
+  times" counts as 5. The defaults do not change (3 and 10); if you raised them to make up
+  for the extra lines, you can lower them again.
+
 ### Security
 
 - The source IP is read from the exact position where sshd, Apache or Nginx writes it, and a
@@ -112,6 +118,12 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- A person who gets the password wrong and then logs in is no longer blocked: up to 5
+  failures of the same user from the same IP are forgiven. To give them time, an IP with
+  fewer than twice `--threshold` attempts, all for one user, is analyzed 30 s after its last
+  attempt. In the benchmark (seed 42) false positives go from 3 to 1 with the same recall.
+- The heuristic engine also counts failed `keyboard-interactive` and `publickey` logins, not
+  only passwords.
 - The Docker image moves from Python 3.10, which no longer gets security fixes, to 3.12, and
   installs the exact dependency versions in `uv.lock`. `requirements.txt` is gone: it only
   repeated the minimum versions in `pyproject.toml`. If you installed from it, use

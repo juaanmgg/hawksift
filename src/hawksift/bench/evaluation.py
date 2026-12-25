@@ -24,7 +24,7 @@ from hawksift.bench.generator import Dataset, Label, LogEvent, Source
 from hawksift.domain.models import SeverityEnum, ThreatReport
 from hawksift.domain.ports import ThreatDetector
 from hawksift.services.analyzer import SOCAnalyzer
-from hawksift.services.candidates import CandidateSelector
+from hawksift.services.candidates import CandidateSelector, login_grace
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
@@ -208,6 +208,7 @@ def replay(
             settings.cooldown_seconds or settings.window_seconds,
             clock=clock,
             whitelist=whitelist,
+            login_grace_seconds=login_grace(settings.window_seconds),
         )
 
         correlator = LongTermCorrelator(

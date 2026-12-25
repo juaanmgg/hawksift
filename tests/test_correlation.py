@@ -161,7 +161,7 @@ def test_note_never_repeats_attacker_controlled_text() -> None:
 def test_invalid_user_lines_and_other_lines() -> None:
     clock = FakeClock()
     correlator = make(clock, slow_threshold=2)
-    correlator.observe("Dec  8 10:00:00 srv sshd[1]: Invalid user pi from 203.0.113.30 port 4")
+    correlator.observe("Dec  8 10:00:00 srv sshd[1]: Invalid user pi from 203.0.113.30 port 5")
     correlator.observe(failed("203.0.113.30", "pi", invalid=True))
     correlator.observe('203.0.113.31 - - [08/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1')
     correlator.observe("sshd: Failed password for root from nowhere port 4 ssh2")
@@ -270,3 +270,44 @@ def test_cycle_without_findings_keeps_the_previous_call(tmp_path) -> None:
     run_analysis_cycle(window, selector, analyzer, make(FakeClock()))
 
     analyzer.process.assert_called_once_with({SLOW_IP: [line.strip() for line in window]})
+
+
+def test_an_attempt_that_writes_two_lines_counts_once() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for port in range(9):
+        start = "Dec  8 10:00:00 srv sshd[1]:"
+        correlator.observe(f"{start} Invalid user pi from {SLOW_IP} port {port}")
+        correlator.observe(
+            f"{start} Failed password for invalid user pi from {SLOW_IP} port {port} ssh2"
+        )
+        clock.now += 300
+    assert correlator.findings() == {}
+
+    correlator.observe(failed(SLOW_IP, "pi", invalid=True))
+    correlator.observe(failed(SLOW_IP, "pi", invalid=True))
+    assert "11 SSH authentication failures" in correlator.findings()[SLOW_IP].note
+
+
+def test_a_successful_login_forgives_the_few_failures_of_that_user() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for _ in range(8):  # an administrator who gets it wrong twice each time
+        correlator.observe(failed(SLOW_IP, "juan"))
+        correlator.observe(failed(SLOW_IP, "juan"))
+        correlator.observe(accepted(SLOW_IP, "juan"))
+        clock.now += 1200
+
+    assert correlator.findings() == {}
+
+
+def test_a_successful_login_does_not_hide_an_attack() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for _ in range(10):
+        correlator.observe(failed(SLOW_IP, "root"))
+        correlator.observe(accepted(SLOW_IP, "bob"))  # the attacker's own account
+        clock.now += 300
+    correlator.observe(accepted(SLOW_IP, "root"))  # and then guesses the password
+
+    assert set(correlator.findings()) == {SLOW_IP}

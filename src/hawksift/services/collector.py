@@ -5,7 +5,8 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 
-from hawksift.services.log_lines import LineKind, parse_line
+from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, count_attempts
+from hawksift.services.log_lines import LineKind, ParsedLine, parse_line
 from hawksift.services.whitelist import normalize_ip
 
 LOGGER = logging.getLogger(__name__)
@@ -57,16 +58,35 @@ def collect_suspicious_logs(
     """Groups by source IP the lines that contain suspicious keywords.
 
     ``on_unknown`` receives each suspicious line that mentions an IP but has no source IP
-    that can be trusted; those lines are left out.
+    that can be trusted; those lines are left out. So are a user's few failures before a
+    successful login from the same IP.
     """
-    grouped: dict[str, list[str]] = defaultdict(list)
+    grouped: dict[str, list[tuple[ParsedLine, str]]] = defaultdict(list)
     for line in lines:
-        if not SUSPICIOUS_KEYWORDS.search(line):
+        suspicious = SUSPICIOUS_KEYWORDS.search(line)
+        if not suspicious and "Accepted " not in line:
             continue
         parsed = parse_line(line)
         if parsed is None:
-            if on_unknown is not None and _mentions_an_ip(line):
+            if suspicious and on_unknown is not None and _mentions_an_ip(line):
                 on_unknown(line)
-        elif parsed.kind is not LineKind.SSH_SUCCESS:
-            grouped[parsed.ip].append(line.strip())
-    return dict(grouped)
+        elif parsed.kind is LineKind.SSH_SUCCESS:
+            grouped[parsed.ip] = _forgive(grouped[parsed.ip], parsed.user)
+        elif suspicious:
+            grouped[parsed.ip].append((parsed, line.strip()))
+    return {ip: [line for _, line in entries] for ip, entries in grouped.items() if entries}
+
+
+def _forgive(
+    entries: list[tuple[ParsedLine, str]], user: str | None
+) -> list[tuple[ParsedLine, str]]:
+    """Removes the connections in which ``user`` failed, unless they are too many attempts."""
+    failures = [
+        parsed
+        for parsed, _ in entries
+        if parsed.kind is LineKind.SSH_FAILURE and parsed.user == user
+    ]
+    if count_attempts(failures) > MAX_FORGIVEN_ATTEMPTS:
+        return entries
+    connections = {parsed.port for parsed in failures}
+    return [entry for entry in entries if entry[0].port not in connections]

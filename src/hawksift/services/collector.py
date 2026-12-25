@@ -5,7 +5,8 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 
-from hawksift.services.log_lines import LineKind, parse_line
+from hawksift.services.attempts import MAX_FORGIVEN_ATTEMPTS, count_guesses
+from hawksift.services.log_lines import LineKind, ParsedLine, parse_line
 from hawksift.services.whitelist import normalize_ip
 
 LOGGER = logging.getLogger(__name__)
@@ -51,22 +52,61 @@ class UnknownFormatNotice:
         )
 
 
+class _Evidence:
+    """Suspicious lines of one IP, which a successful login can forgive."""
+
+    def __init__(self) -> None:
+        self.lines: dict[int, str] = {}  # by order of arrival
+        self._next = 0
+        # Since the last login of each user: their failures and where those lines are.
+        self._failures: dict[str | None, list[tuple[int, ParsedLine]]] = defaultdict(list)
+        # Of each connection (port): the users that failed and the lines that name none.
+        self._users: dict[str | None, set[str | None]] = defaultdict(set)
+        self._others: dict[str | None, list[int]] = defaultdict(list)
+
+    def add(self, parsed: ParsedLine, line: str) -> None:
+        self.lines[self._next] = line
+        if parsed.kind is LineKind.SSH_FAILURE:
+            self._failures[parsed.user].append((self._next, parsed))
+            self._users[parsed.port].add(parsed.user)
+        elif parsed.port is not None:
+            self._others[parsed.port].append(self._next)
+        self._next += 1
+
+    def forgive(self, user: str | None) -> None:
+        """Removes the failures of ``user``, unless they are too many attempts."""
+        failures = self._failures.pop(user, [])
+        if count_guesses(parsed for _, parsed in failures) > MAX_FORGIVEN_ATTEMPTS:
+            return
+        for index, _ in failures:
+            del self.lines[index]
+        for port in {parsed.port for _, parsed in failures}:
+            self._users[port].discard(user)
+            if not self._users[port]:
+                for index in self._others.pop(port, []):
+                    del self.lines[index]
+
+
 def collect_suspicious_logs(
     lines: Iterable[str], on_unknown: Callable[[str], None] | None = None
 ) -> dict[str, list[str]]:
     """Groups by source IP the lines that contain suspicious keywords.
 
     ``on_unknown`` receives each suspicious line that mentions an IP but has no source IP
-    that can be trusted; those lines are left out.
+    that can be trusted; those lines are left out. So are a user's few failures before a
+    successful login from the same IP.
     """
-    grouped: dict[str, list[str]] = defaultdict(list)
+    grouped: dict[str, _Evidence] = defaultdict(_Evidence)
     for line in lines:
-        if not SUSPICIOUS_KEYWORDS.search(line):
+        suspicious = SUSPICIOUS_KEYWORDS.search(line)
+        if not suspicious and "Accepted " not in line:
             continue
         parsed = parse_line(line)
         if parsed is None:
-            if on_unknown is not None and _mentions_an_ip(line):
+            if suspicious and on_unknown is not None and _mentions_an_ip(line):
                 on_unknown(line)
-        elif parsed.kind is not LineKind.SSH_SUCCESS:
-            grouped[parsed.ip].append(line.strip())
-    return dict(grouped)
+        elif parsed.kind is LineKind.SSH_SUCCESS:
+            grouped[parsed.ip].forgive(parsed.user)
+        elif suspicious:
+            grouped[parsed.ip].add(parsed, line.strip())
+    return {ip: list(found.lines.values()) for ip, found in grouped.items() if found.lines}

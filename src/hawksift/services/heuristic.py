@@ -5,13 +5,14 @@ import re
 from collections.abc import Mapping, Sequence
 
 from hawksift.domain.models import SeverityEnum, ThreatItem, ThreatReport
+from hawksift.services.attempts import count_guesses
 from hawksift.services.collector import WEB_ERROR_PATTERN
+from hawksift.services.log_lines import LineKind, parse_line
 
 
 class HeuristicFallbackAnalyzer:
     """Classifies attack signatures without depending on an external provider."""
 
-    _ssh_signature = re.compile(r"(failed password|invalid user)", re.IGNORECASE)
     _web_signature = re.compile(f"({WEB_ERROR_PATTERN})", re.IGNORECASE)
 
     def __init__(self, ssh_threshold: int = 3) -> None:
@@ -22,8 +23,12 @@ class HeuristicFallbackAnalyzer:
     def analyze(self, logs_by_ip: Mapping[str, Sequence[str]]) -> ThreatReport:
         threats: list[ThreatItem] = []
         for ip, lines in logs_by_ip.items():
-            ssh_count = sum(bool(self._ssh_signature.search(line)) for line in lines)
-            web_count = sum(bool(self._web_signature.search(line)) for line in lines)
+            parsed = [(found, line) for line in lines if (found := parse_line(line)) is not None]
+            ssh_count = count_guesses(found for found, _ in parsed)
+            web_count = sum(
+                found.kind is LineKind.WEB and bool(self._web_signature.search(line))
+                for found, line in parsed
+            )
             if ssh_count:
                 severity = (
                     SeverityEnum.HIGH if ssh_count >= self.ssh_threshold else SeverityEnum.MEDIUM

@@ -82,9 +82,9 @@ def test_analyzer_uses_heuristic_fallback_when_llm_fails(caplog) -> None:
     )
     logs = {
         "198.51.100.20": [
-            "Failed password for root from 198.51.100.20",
-            "Invalid user admin from 198.51.100.20",
-            "Failed password for test from 198.51.100.20",
+            "sshd: Failed password for root from 198.51.100.20 port 1 ssh2",
+            "sshd: Invalid user admin from 198.51.100.20 port 2",
+            "sshd: Failed password for test from 198.51.100.20 port 3 ssh2",
         ]
     }
 

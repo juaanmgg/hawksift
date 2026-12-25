@@ -298,11 +298,8 @@ Check the image with `docker run --rm hawksift --help`.
 ## Development and testing
 
 ```bash
-ruff check .
-ruff format --check .
-pytest
-mypy src/hawksift
-pip-audit --skip-editable
+python scripts/check.py    # lint, types, tests, benchmark and dependency audit, like the CI
+python scripts/verify.py   # Linux and macOS: uses the installed package with a fake ufw
 ```
 
 The CI installs the exact versions in `uv.lock`. To use the same ones, install

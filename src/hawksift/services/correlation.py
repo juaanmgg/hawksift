@@ -48,8 +48,12 @@ class _IpState:
     samples: deque[tuple[str, str]] = field(
         default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP)
     )
+    # Lines about wrong keys, apart so that they never push the guesses out of the samples.
+    key_samples: deque[tuple[str, str]] = field(
+        default_factory=lambda: deque(maxlen=MAX_SAMPLES_PER_IP)
+    )
     users: dict[str, float] = field(default_factory=dict)
-    # When each password was tried, to tell a person from somebody guessing.
+    # When each password or unknown user was tried, to tell a person from somebody guessing.
     guesses: deque[tuple[float, str]] = field(
         default_factory=lambda: deque(maxlen=MAX_FAILURES_PER_IP)
     )
@@ -63,9 +67,11 @@ class _IpState:
         self.failures = deque(kept, maxlen=MAX_FAILURES_PER_IP)
         guesses = [entry for entry in self.guesses if entry[1] != user]
         self.guesses = deque(guesses, maxlen=MAX_FAILURES_PER_IP)
-        # While there are failures left there is always some line to show for them.
-        samples = [entry for entry in self.samples if entry[0] != user] or self.samples
-        self.samples = deque(samples, maxlen=MAX_SAMPLES_PER_IP)
+        samples = [entry for entry in self.samples if entry[0] != user]
+        if samples or not self.guesses:  # otherwise the other users' lines were pushed out
+            self.samples = deque(samples, maxlen=MAX_SAMPLES_PER_IP)
+        keys = [entry for entry in self.key_samples if entry[0] != user]
+        self.key_samples = deque(keys, maxlen=MAX_SAMPLES_PER_IP)
         self.users.pop(user, None)
 
 
@@ -135,9 +141,11 @@ class LongTermCorrelator:
         self._states.move_to_end(ip)
         for _ in range(min(state.counter.add(parsed), MAX_FAILURES_PER_IP)):
             state.failures.append((now, user))
-        if parsed.method is not None and not is_key(parsed):
+        if is_key(parsed):
+            state.key_samples.append((user, line.strip()))
+        else:
             state.guesses.extend([(now, user)] * min(parsed.times, MAX_FAILURES_PER_IP))
-        state.samples.append((user, line.strip()))
+            state.samples.append((user, line.strip()))
         if user in state.users or len(state.users) < MAX_USERS_PER_IP:
             state.users[user] = now
         self._evict(self._states)
@@ -206,7 +214,9 @@ class LongTermCorrelator:
                     f"({count} attempts)."
                 )
             if notes:
-                found[ip] = LongTermFinding([line for _, line in state.samples], " ".join(notes))
+                found[ip] = LongTermFinding(
+                    [line for _, line in state.samples or state.key_samples], " ".join(notes)
+                )
         return found
 
     def mark_reported(self, ips: Iterable[str]) -> None:

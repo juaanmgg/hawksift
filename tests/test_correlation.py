@@ -358,3 +358,20 @@ def test_keys_do_not_hide_the_passwords_guessed_before_a_login() -> None:
     correlator.observe(accepted(SLOW_IP, "root"))
 
     assert set(correlator.findings()) == {SLOW_IP}
+
+
+def test_a_forgiven_password_is_not_shown_as_evidence_of_other_failures() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    start = "Dec  8 10:00:00 srv sshd[1]:"
+    for _ in range(3):
+        correlator.observe(failed(SLOW_IP, "juan"))
+    correlator.observe(accepted(SLOW_IP, "juan"))
+    for port in range(12):
+        correlator.observe(
+            f"{start} Failed publickey for backup from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
+        )
+
+    lines = correlator.findings()[SLOW_IP].lines
+    assert lines
+    assert all("backup" in line for line in lines)

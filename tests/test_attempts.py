@@ -120,6 +120,20 @@ def test_a_key_before_each_password_does_not_hide_the_passwords() -> None:
     assert is_blocked([*steps, login(20, 99, "root")])
 
 
+@pytest.mark.parametrize("offset", [3.0, 5.5, 8.0])
+@pytest.mark.parametrize("line", ["password", "invalid"])
+def test_keys_do_not_hide_slow_guesses(offset: float, line: str) -> None:
+    steps: list[Step] = [(0, "Server listening on 0.0.0.0 port 22.")]
+    for n in range(60):
+        second = offset + 70 * n
+        guess = (second, f"Invalid user u{n} from {IP} port {n + 100}")
+        steps.append(wrong(second, n + 100, "root") if line == "password" else guess)
+        key = f"Failed publickey for root from {IP} port 7 ssh2: RSA SHA256:"
+        steps += [(second + 1, f"{key}{index}") for index in range(24)]
+
+    assert is_blocked(steps)
+
+
 ROOT_GUESSES = [wrong(second, second + 1, "root") for second in range(20)]
 
 

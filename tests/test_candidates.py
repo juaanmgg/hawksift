@@ -11,9 +11,9 @@ from hawksift.services.monitor import WindowMonitor
 from hawksift.services.whitelist import Whitelist
 
 ATTACK_LINES = [
-    "Failed password for root from 203.0.113.9 port 1 ssh2",
-    "Failed password for root from 203.0.113.9 port 2 ssh2",
-    "Failed password for root from 203.0.113.9 port 3 ssh2",
+    "sshd: Failed password for root from 203.0.113.9 port 1 ssh2",
+    "sshd: Failed password for root from 203.0.113.9 port 2 ssh2",
+    "sshd: Failed password for root from 203.0.113.9 port 3 ssh2",
 ]
 
 
@@ -133,12 +133,12 @@ def test_selector_excludes_whitelisted_ips_before_llm(database: DatabaseManager)
         database, threshold=1, cooldown_seconds=60, whitelist=Whitelist(["203.0.113.0/24"])
     )
     analyzer = MagicMock()
-    lines = [*ATTACK_LINES, "Failed password for root from 198.51.100.50 port 9 ssh2"]
+    lines = [*ATTACK_LINES, "sshd: Failed password for root from 198.51.100.50 port 9 ssh2"]
 
     cli.run_analysis_cycle(lines, selector, analyzer)
 
     analyzer.process.assert_called_once_with(
-        {"198.51.100.50": ["Failed password for root from 198.51.100.50 port 9 ssh2"]}
+        {"198.51.100.50": ["sshd: Failed password for root from 198.51.100.50 port 9 ssh2"]}
     )
 
 

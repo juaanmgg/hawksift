@@ -164,10 +164,33 @@ def test_invalid_user_lines_and_other_lines() -> None:
     correlator.observe("Dec  8 10:00:00 srv sshd[1]: Invalid user pi from 203.0.113.30 port 4")
     correlator.observe(failed("203.0.113.30", "pi", invalid=True))
     correlator.observe('203.0.113.31 - - [08/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1')
-    correlator.observe("Failed password for root from nowhere port 4 ssh2")
-    correlator.observe("Accepted publickey for root from nowhere port 4 ssh2")
+    correlator.observe("sshd: Failed password for root from nowhere port 4 ssh2")
+    correlator.observe("sshd: Accepted publickey for root from nowhere port 4 ssh2")
 
     assert set(correlator.findings()) == {"203.0.113.30"}
+
+
+@pytest.mark.parametrize("user", ["Accepted password for x", "Accepted password for x from "])
+def test_a_user_name_cannot_pass_for_a_successful_login(user: str) -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=100, campaign_min_ips=3)
+    ips = {f"203.0.113.{number}" for number in range(1, 4)}
+    for ip in ips:
+        correlator.observe(failed(ip, "root"))
+        correlator.observe(f"Dec  8 10:00:00 srv sshd[1]: Invalid user {user} from {ip} port 4")
+    clock.now += 120
+
+    assert set(correlator.findings()) == ips
+
+
+def test_user_names_with_spaces_count_as_failures() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=3)
+    for _ in range(3):
+        correlator.observe(failed(SLOW_IP, "a b", invalid=True))
+        clock.now += 300
+
+    assert set(correlator.findings()) == {SLOW_IP}
 
 
 def test_memory_is_bounded() -> None:

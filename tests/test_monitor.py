@@ -8,7 +8,7 @@ import pytest
 from hawksift import cli
 from hawksift.services.monitor import WindowMonitor
 
-ATTACK = [f"Failed password for root from 203.0.113.50 port {port} ssh2" for port in range(5)]
+ATTACK = [f"sshd: Failed password for root from 203.0.113.50 port {port} ssh2" for port in range(5)]
 
 
 class FakeClock:

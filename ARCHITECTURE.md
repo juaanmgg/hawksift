@@ -42,6 +42,7 @@ src/hawksift/
     ├── correlation.py
     ├── cycle.py
     ├── heuristic.py
+    ├── log_lines.py
     ├── monitor.py
     ├── rollback.py
     ├── sanitizer.py
@@ -60,7 +61,9 @@ src/hawksift/
   (`LogSanitizer`), structured detection (`OpenAICompatibleDetector`) and
   `HeuristicFallbackAnalyzer`; `LogTailer` and `RollbackWorker` isolate the I/O and
   rollback loops. `WindowMonitor` keeps the sliding window and triggers the analysis also
-  when idle, `collector` groups suspicious lines by source IP (IPv4/IPv6),
+  when idle, `log_lines` recognizes the exact formats of sshd, the Apache/Nginx access log
+  and the Apache error log (any other line has no source IP) and refuses the logs in which
+  clients can write whole lines, `collector` groups suspicious lines by that IP (IPv4/IPv6),
   `CandidateSelector` avoids resending IPs with an active block or in cooldown and
   `Whitelist` resolves exempt IPs and CIDR ranges. `LongTermCorrelator` watches every line
   for hours (slow brute force per IP, distributed campaigns per SSH user) and

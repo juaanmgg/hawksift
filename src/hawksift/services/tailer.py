@@ -69,6 +69,9 @@ class LogTailer:
     - Only the first open seeks to the end (and only if the file already existed at
       startup); a new file after a rotation is read from the beginning.
     - If the file is truncated (``copytruncate``), it is read again from the start.
+    - A line is only returned once it is complete: cut short, it could end in text the
+      client wrote and be read as another line. If its file is rotated or truncated
+      before that, or it was half written at startup, it is dropped.
     - Bytes that are not valid UTF-8 are replaced with U+FFFD instead of stopping the
       process.
     """
@@ -97,6 +100,8 @@ class LogTailer:
         file_handle: TextIO | None = None
         identity: tuple[int, int] | None = None
         start_at_end = self.path.exists()
+        partial = ""
+        skip_first = False
         try:
             while True:
                 try:
@@ -112,12 +117,22 @@ class LogTailer:
                     if file_handle is not None:
                         # Rotation: drain whatever is left in the previous file.
                         while remaining := file_handle.readline():
-                            yield remaining
+                            partial += remaining
+                            if partial.endswith("\n"):
+                                if not skip_first:
+                                    yield partial
+                                partial = ""
+                                skip_first = False
+                        partial = ""
+                        skip_first = False
                         file_handle.close()
                         LOGGER.info("Log rotation detected", extra={"path": str(self.path)})
                     file_handle = self._open()
-                    if start_at_end:
-                        file_handle.seek(0, os.SEEK_END)
+                    if start_at_end and (size := file_handle.seek(0, os.SEEK_END)):
+                        # From the last byte: the first "line" is either the line break
+                        # that ends the history or the rest of a half-written line.
+                        file_handle.seek(size - 1)
+                        skip_first = True
                     start_at_end = False
                     identity = current_identity
                     LOGGER.info("Following log file", extra={"path": str(self.path)})
@@ -127,10 +142,17 @@ class LogTailer:
                         extra={"path": str(self.path)},
                     )
                     file_handle.seek(0)
+                    partial = ""
+                    skip_first = False
 
                 line = file_handle.readline()
                 if line:
-                    yield line
+                    partial += line
+                    if partial.endswith("\n"):
+                        if not skip_first:
+                            yield partial
+                        partial = ""
+                        skip_first = False
                     continue
 
                 if on_idle is not None:

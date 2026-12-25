@@ -33,9 +33,11 @@ from hawksift.providers import (
 )
 from hawksift.services.analyzer import SOCAnalyzer
 from hawksift.services.candidates import CandidateSelector
+from hawksift.services.collector import UnknownFormatNotice
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
+from hawksift.services.log_lines import LogSafetyCheck, UnsafeLogError
 from hawksift.services.monitor import WindowMonitor
 from hawksift.services.rollback import RollbackWorker
 from hawksift.services.sanitizer import LogSanitizer
@@ -426,8 +428,10 @@ def watch_main(argv: list[str]) -> int:
     rollback = RollbackWorker(database, firewall)
     tailer = build_tailer(args)
     correlator = build_correlator(args)
+    unknown_format = UnknownFormatNotice()
+    check_log_is_safe = LogSafetyCheck()
     monitor = WindowMonitor(
-        lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator),
+        lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator, unknown_format),
         window_seconds=args.window_seconds,
     )
     rollback.start()
@@ -437,12 +441,16 @@ def watch_main(argv: list[str]) -> int:
     exit_code = 0
     try:
         for line in tailer.follow(on_idle=monitor.tick):
+            check_log_is_safe(line)
             correlator.observe(line)
             monitor.add_line(line)
     except (GracefulShutdown, KeyboardInterrupt):
         LOGGER.info("SOC stopped")
     except JournalUnavailableError as error:
         LOGGER.error("Cannot read the systemd journal: %s", error)
+        exit_code = 1
+    except UnsafeLogError as error:
+        LOGGER.error("Stopping, this log cannot be trusted: %s", error)
         exit_code = 1
     finally:
         rollback.stop()

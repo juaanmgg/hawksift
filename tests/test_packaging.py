@@ -192,3 +192,16 @@ def test_release_workflow_uses_trusted_publishing_and_checks_the_tag() -> None:
     assert "secrets.PYPI" not in workflow, "Trusted Publishing needs no PyPI token"
     assert "ghcr.io" in workflow
     assert "does not match" in workflow, "the tag must be checked against pyproject"
+
+
+def test_release_runs_the_whole_ci_on_a_commit_of_main_before_publishing() -> None:
+    workflows = ROOT / ".github" / "workflows"
+    release = (workflows / "release.yml").read_text(encoding="utf-8")
+    jobs = dict(re.findall(r"^  ([\w-]+):\n((?:(?:    .*)?\n)+)", release, re.MULTILINE))
+
+    assert "  workflow_call:" in (workflows / "ci.yml").read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/ci.yml" in jobs["ci"]
+    assert "needs: ci" in jobs["build"]
+    assert "merge-base --is-ancestor" in jobs["build"]
+    assert "needs: build" in jobs["pypi"]
+    assert "needs: build" in jobs["docker"]

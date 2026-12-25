@@ -1,5 +1,6 @@
-"""Repository hygiene: ignored local artifacts and the real CI badge."""
+"""Repository hygiene: ignored local artifacts, the real CI badge and pinned actions."""
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -62,3 +63,26 @@ def test_no_tracked_file_matches_gitignore() -> None:
         text=True,
     )
     assert result.stdout.splitlines() == []
+
+
+def test_workflow_actions_are_pinned_to_a_commit() -> None:
+    workflows = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+    uses = [
+        (path.name, line.strip().removeprefix("- "))
+        for path in workflows
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.match(r"\s*(- )?uses:", line)
+    ]
+    # A tag can be moved to other code; a commit cannot. Workflows of this repo start with "./".
+    pinned = re.compile(r"uses: (\./\S+|[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+)")
+
+    assert uses
+    assert [item for item in uses if not pinned.fullmatch(item[1])] == []
+
+
+def test_dependabot_keeps_the_pinned_actions_up_to_date() -> None:
+    config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+
+    assert "package-ecosystem: github-actions" in config
+    assert "interval: weekly" in config
+    assert "groups:" in config

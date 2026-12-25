@@ -16,7 +16,8 @@ anything: Juan does that after the merge.
      minor (0.2.x → 0.3.0).
    - Only compatible features → minor; only fixes → patch.
    - If in doubt, ask before going on: the number is Juan's call.
-2. **Version in a single place:** `version = "…"` in `pyproject.toml`. Search with
+2. **Version in a single place:** `version = "…"` in `pyproject.toml`, then `uv lock` (CI
+   fails if `uv.lock` does not match). Search with
    `grep -rn '0\.[0-9]\.[0-9]' tests/ src/ README.md Dockerfile` for any other reference
    (for example `tests/test_packaging.py` checks the version) and update it.
 3. **CHANGELOG.md** (Keep a Changelog, in English):
@@ -34,7 +35,7 @@ anything: Juan does that after the merge.
    ruff check . && ruff format --check .
    pytest
    mypy src/hawksift
-   pip-audit -r requirements.txt
+   pip-audit --skip-editable
    docker build -t hawksift:release . && docker run --rm hawksift:release --help
    ```
    If it touched the firewall, CLI or packaging, ask Juan for the VM E2E (skill

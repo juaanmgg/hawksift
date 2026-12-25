@@ -32,11 +32,13 @@ Engineering rules (layers, security, style), shared with other assistants:
 ## Commands
 
 ```bash
-pip install -e ".[dev]"        # development environment
+uv sync --locked --extra dev   # development environment, same versions as CI
+pip install -e ".[dev]"        # the same without uv, with the latest versions
+uv lock                        # after changing version or dependencies in pyproject.toml
 ruff check . && ruff format --check .
 pytest                         # includes coverage; fails below 90 %
 mypy src/hawksift              # strict mode
-pip-audit -r requirements.txt
+pip-audit --skip-editable
 scripts/e2e_vm.sh              # real E2E in a Multipass VM; only on Juan's Mac (skill e2e-vm-test)
 pwsh scripts/e2e_wsl.ps1       # the same E2E on Windows, in the disposable WSL2 distro hawksift-e2e
 ```

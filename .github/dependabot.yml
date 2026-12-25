@@ -1,4 +1,5 @@
-# Weekly PR with every new version of the actions, which are pinned by commit SHA.
+# Weekly PRs that update what is pinned: the actions (commit SHA), the Python packages
+# (uv.lock) and the Docker base images (digest).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,3 +11,25 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    # Only uv.lock: the minimum versions in pyproject.toml are for the users of the package.
+    versioning-strategy: lockfile-only
+    groups:
+      python:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]
+    commit-message:
+      prefix: build

@@ -21,7 +21,8 @@ def _dockerfile_instructions() -> list[str]:
 def test_dockerfile_installs_package_and_uses_module_entrypoint() -> None:
     instructions = _dockerfile_instructions()
 
-    assert "RUN pip install --no-cache-dir ." in instructions
+    assert any("uv sync --locked --no-dev --no-editable" in line for line in instructions)
+    assert not any("pip install" in line for line in instructions)
     entrypoints = [line for line in instructions if line.startswith("ENTRYPOINT")]
     assert len(entrypoints) == 1
     assert json.loads(entrypoints[0].removeprefix("ENTRYPOINT")) == ["python", "-m", "hawksift.cli"]
@@ -29,10 +30,35 @@ def test_dockerfile_installs_package_and_uses_module_entrypoint() -> None:
 
 def test_dockerfile_copies_sources_before_installing() -> None:
     instructions = _dockerfile_instructions()
-    install = instructions.index("RUN pip install --no-cache-dir .")
+    install = next(i for i, line in enumerate(instructions) if "uv sync" in line)
     copies = [i for i, line in enumerate(instructions) if re.match(r"COPY\s+(src|\.)\s", line)]
 
     assert copies and min(copies) < install
+    assert "COPY pyproject.toml uv.lock ./" in instructions[:install]
+
+
+def test_docker_images_are_pinned_by_digest() -> None:
+    images = [line for line in _dockerfile_instructions() if line.startswith("FROM ")]
+
+    assert images
+    for image in images:
+        assert re.fullmatch(r"FROM \S+:\S+@sha256:[0-9a-f]{64}( AS \w+)?", image), image
+    assert images[-1].startswith("FROM python:3.12-slim@")
+
+
+def test_ci_and_release_install_the_locked_versions() -> None:
+    workflows = ROOT / ".github" / "workflows"
+    locked = (ROOT / "uv.lock").read_text(encoding="utf-8")
+
+    assert not (ROOT / "requirements.txt").exists(), "uv.lock is the only list of versions"
+    for package in _declared_dependencies() | {"ruff", "mypy", "pytest", "pip-audit", "twine"}:
+        assert f'name = "{package}"' in locked, package
+    for name in ("ci.yml", "release.yml"):
+        workflow = (workflows / name).read_text(encoding="utf-8")
+        installs = re.findall(r"^.*\bpip install .*$", workflow, re.MULTILINE)
+        assert "uv sync --locked" in workflow, name
+        # The only pip install is the wheel's smoke test: what a user gets from PyPI.
+        assert all("/tmp/wheel-env/bin/pip install dist/*.whl" in line for line in installs), name
 
 
 def test_whitelist_example_loads_without_warnings(caplog: pytest.LogCaptureFixture) -> None:
@@ -69,8 +95,6 @@ def _declared_dependencies() -> set[str]:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     block = pyproject.split("dependencies = [", 1)[1].split("]", 1)[0]
     names = {re.split(r"[<>=!~ ]", item.strip().strip('",'))[0] for item in block.splitlines()}
-    requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    names |= {re.split(r"[<>=!~ ]", line.strip())[0] for line in requirements}
     return {name for name in names if name}
 
 

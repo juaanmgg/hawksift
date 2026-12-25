@@ -63,7 +63,6 @@ def test_the_code_checked_is_the_one_in_this_checkout(
     code = f"import hawksift; assert hawksift.__path__[0].startswith({str(ROOT)!r})"
     monkeypatch.setitem(check.CHECKS, "benchmark", [check.sys.executable, "-c", code])
 
-    assert check.ENV["PYTHONPATH"] == str(ROOT / "src")
     assert check.main(["benchmark"]) == 0
 
 

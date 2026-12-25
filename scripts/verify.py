@@ -39,6 +39,9 @@ echo "$*" >> "$HAWKSIFT_UFW_CALLS"
 """
 
 
+PROCESSES: list[subprocess.Popen[bytes]] = []
+
+
 class Run:
     """One directory of evidence and the commands that write to it."""
 
@@ -107,14 +110,11 @@ class Run:
                 stderr=subprocess.STDOUT,
                 shell=False,
             )
-        try:
-            started = wait_until(lambda: self.printed().count("Monitoring log file") > seen)
-            time.sleep(1)  # the message comes just before it opens the log and goes to its end
-            if not started or process.poll() is not None:
-                raise SystemExit(f"HawkSift did not start: see {self.output}")
-        except BaseException:  # the caller cannot stop it yet, not even after Ctrl+C
-            process.kill()
-            raise
+        PROCESSES.append(process)
+        started = wait_until(lambda: self.printed().count("Monitoring log file") > seen)
+        time.sleep(1)  # the message comes just before it opens the log and goes to its end
+        if not started or process.poll() is not None:
+            raise SystemExit(f"HawkSift did not start: see {self.output}")
         return process
 
     def printed(self) -> str:
@@ -190,6 +190,16 @@ def stop(process: subprocess.Popen[bytes]) -> int:
         return process.wait()
 
 
+def kill_all() -> None:
+    """Whatever happened, nothing keeps running; a second Ctrl+C cannot cut it short."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    for process in PROCESSES:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
 def check_health(run: Run) -> None:
     """Read only: the right version, installed, and able to run."""
     code = "from importlib.metadata import version; print(version('hawksift'))"
@@ -204,70 +214,65 @@ def check_health(run: Run) -> None:
 
 def check_blocking(run: Run, watched: dict[str, Run]) -> None:
     """The same attack with ``--auto-block`` and, for the whole time, in the modes that watch."""
-    started: list[subprocess.Popen[bytes]] = []
-    try:
-        started += [other.start(*mode.split()) for mode, other in watched.items()]
-        started.append(run.start("--auto-block"))
-        for other in watched.values():
-            other.attack(ATTACKER)
-        # They go together: once the last one is blocked, the others had their chance.
-        for ip in PROTECTED:
-            run.attack(ip)
-        run.attack(INJECTOR, user=f"invalid user x from {INJECTED}")
-        run.attack(ATTACKER)
-        done = wait_until(lambda: 1 in run.rows(ATTACKER) and 1 in run.rows(INJECTOR))
-        run.record("the block lasts 24 h", done and 23.9 < run.hours_left(ATTACKER) <= 24)
-        broken = run.out / "broken"
-        broken.touch()
-        run.attack(LAST)
-        failed = wait_until(lambda: run.rule_calls("prepend", LAST) > 0)
-        time.sleep(1)
-        run.record("if ufw cannot block, no active row is left", failed and not run.rows(LAST))
-        broken.unlink()
-        run.expire(ATTACKER)
-        undone = wait_until(lambda: run.rows(ATTACKER) == [0])
-        time.sleep(1)  # the rest of the same pass
-        run.record(
-            "an expired block is removed from ufw and from the database",
-            undone and run.rule_calls("delete", ATTACKER) == 1,
-        )
-        run.record(
-            "a block that has not expired stays",
-            run.rows(INJECTOR) == [1] and run.rule_calls("delete", INJECTOR) == 0,
-        )
-        run.record(
-            "each attack ends in one ufw rule and one row",
-            all(
-                run.rule_calls("prepend", ip) == 1 and len(run.rows(ip)) == 1
-                for ip in (ATTACKER, INJECTOR)
-            ),
-        )
-        run.record("the IPs in the whitelist are not blocked", done and not run.touched(*PROTECTED))
-        run.record(
-            "an IP written inside a user name is not blocked", done and not run.touched(INJECTED)
-        )
-        for mode, other in watched.items():
-            name = mode or "no option"
-            run.record(f"{name}: reports the attack", "Simulated action" in other.printed())
-            quiet = not (other.ufw() or other.touched(ATTACKER))
-            run.record(f"{name}: does not call ufw or save a row", quiet)
-        run.record("nothing stopped by itself", all(one.poll() is None for one in started))
-    finally:
-        codes = [stop(process) for process in started]
+    started = [other.start(*mode.split()) for mode, other in watched.items()]
+    started.append(run.start("--auto-block"))
+    for other in watched.values():
+        other.attack(ATTACKER)
+    # They go together: once the last one is blocked, the others had their chance.
+    for ip in PROTECTED:
+        run.attack(ip)
+    run.attack(INJECTOR, user=f"invalid user x from {INJECTED}")
+    run.attack(ATTACKER)
+    done = wait_until(lambda: 1 in run.rows(ATTACKER) and 1 in run.rows(INJECTOR))
+    run.record("the block lasts 24 h", done and 23.9 < run.hours_left(ATTACKER) <= 24)
+    broken = run.out / "broken"
+    broken.touch()
+    run.attack(LAST)
+    failed = wait_until(lambda: run.rule_calls("prepend", LAST) > 0)
+    time.sleep(1)
+    run.record("if ufw cannot block, no active row is left", failed and not run.rows(LAST))
+    broken.unlink()
+    run.expire(ATTACKER)
+    undone = wait_until(lambda: run.rows(ATTACKER) == [0])
+    time.sleep(1)  # the rest of the same pass
+    run.record(
+        "an expired block is removed from ufw and from the database",
+        undone and run.rule_calls("delete", ATTACKER) == 1,
+    )
+    run.record(
+        "a block that has not expired stays",
+        run.rows(INJECTOR) == [1] and run.rule_calls("delete", INJECTOR) == 0,
+    )
+    run.record(
+        "each attack ends in one ufw rule and one row",
+        all(
+            run.rule_calls("prepend", ip) == 1 and len(run.rows(ip)) == 1
+            for ip in (ATTACKER, INJECTOR)
+        ),
+    )
+    run.record("the IPs in the whitelist are not blocked", done and not run.touched(*PROTECTED))
+    run.record(
+        "an IP written inside a user name is not blocked", done and not run.touched(INJECTED)
+    )
+    for mode, other in watched.items():
+        name = mode or "no option"
+        run.record(f"{name}: reports the attack", "Simulated action" in other.printed())
+        quiet = not (other.ufw() or other.touched(ATTACKER))
+        run.record(f"{name}: does not call ufw or save a row", quiet)
+    run.record("nothing stopped by itself", all(one.poll() is None for one in started))
+    codes = [stop(process) for process in started]
     run.record("SIGTERM ends it with code 0", not any(codes))
 
 
 def check_restart(run: Run) -> None:
     run.expire(INJECTOR)
     process = run.start("--auto-block")
-    try:
-        undone = wait_until(lambda: run.rows(INJECTOR) == [0])
-        run.record(
-            "a block that expired while it was stopped is removed at the next start",
-            undone and run.rule_calls("delete", INJECTOR) == 1,
-        )
-    finally:
-        stop(process)
+    undone = wait_until(lambda: run.rows(INJECTOR) == [0])
+    run.record(
+        "a block that expired while it was stopped is removed at the next start",
+        undone and run.rule_calls("delete", INJECTOR) == 1,
+    )
+    stop(process)
 
 
 def check_benchmark(run: Run) -> None:
@@ -296,11 +301,14 @@ def main(argv: list[str] | None = None) -> int:
             "": Run(out / "no-option", Path(work), results),
             "--dry-run": Run(out / "dry-run", Path(work), results),
         }
-        run.install()
-        check_health(run)
-        check_blocking(run, watched)
-        check_restart(run)
-        check_benchmark(run)
+        try:
+            run.install()
+            check_health(run)
+            check_blocking(run, watched)
+            check_restart(run)
+            check_benchmark(run)
+        finally:
+            kill_all()  # before the fake ufw is deleted
         # HawkSift prints one on purpose for each ufw failure, and only LAST had one.
         output = "".join(one.printed() for one in (run, *watched.values()))
         run.record(

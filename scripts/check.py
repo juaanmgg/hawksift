@@ -42,13 +42,13 @@ CHECKS: dict[str, list[str]] = {
 }
 
 
-# Lint, types and tests read this checkout, so the benchmark must not measure another one.
-ENV = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
-
-
-def passes(command: list[str]) -> bool:
+def passes(name: str) -> bool:
+    command = CHECKS[name]
+    env = dict(os.environ)
+    if name == "benchmark":  # the others read this checkout; it must not measure another one
+        env["PYTHONPATH"] = str(ROOT / "src")
     try:
-        return subprocess.run(command, cwd=ROOT, env=ENV, check=False, shell=False).returncode == 0
+        return subprocess.run(command, cwd=ROOT, env=env, check=False, shell=False).returncode == 0
     except OSError as error:
         print(f"Cannot run {command[0]}: {error}", file=sys.stderr)
         return False
@@ -62,7 +62,7 @@ def main(names: list[str]) -> int:
     results = {}
     for name in names or CHECKS:
         print(f"\n==> {name}", flush=True)
-        results[name] = passes(CHECKS[name])
+        results[name] = passes(name)
     print("\n===== Checks =====")
     for name, ok in results.items():
         print(f"{'PASS' if ok else 'FAIL'}  {name}")

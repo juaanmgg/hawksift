@@ -222,6 +222,32 @@ def test_a_failed_analysis_is_retried_after_the_wait(tmp_path: Path) -> None:
     assert not watch.selector.has_waiting()
 
 
+def test_an_analysis_that_always_fails_does_not_accumulate_work(tmp_path: Path) -> None:
+    watch = Watch(tmp_path)
+    watch.analyzer.process.side_effect = RuntimeError("disk full")
+    watch.add(SHORT_ATTACK)
+    watch.idle_until(30)
+    watch.add([wrong(30 + second / 2, second, "root") for second in range(1, 1200)])
+    sent = [len(call.args[0][IP]) for call in watch.analyzer.process.call_args_list]
+    assert max(sent) <= 2 * 60 + 2  # what fits in the window
+
+    watch.add([wrong(700, 1, "root"), wrong(701, 1, "root"), wrong(702, 1, "root")])
+    watch.idle_until(730)
+    assert watch.selector.has_waiting()
+    watch.idle_until(1000)
+    assert not watch.selector.has_waiting()
+    calls = watch.analyzer.process.call_count
+    watch.idle_until(2000)
+    assert watch.analyzer.process.call_count == calls
+
+
+def test_failures_that_left_the_window_count_when_forgiving() -> None:
+    seconds = (1, 2, 3, 35, 64, 65, 66)
+    steps = [wrong(second, second, "root") for second in seconds]
+
+    assert is_blocked([*steps, login(67, 99, "root")])
+
+
 def test_a_login_during_the_wait_ends_it(tmp_path: Path) -> None:
     watch = Watch(tmp_path)
     watch.add([wrong(5, 1), wrong(6, 1), wrong(7, 1)])

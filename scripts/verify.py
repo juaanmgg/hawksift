@@ -3,9 +3,8 @@
 Usage: python scripts/verify.py [--out DIRECTORY]
 
 It installs the package from this repository in a new virtual environment and runs the real
-``hawksift`` command on a log that grows. The real firewall is never touched: a fake ``ufw``
-comes first on the PATH, and nothing starts if another one would be found. Linux and macOS
-only. Uses only the standard library.
+``hawksift`` command on a log that grows. The real firewall is never touched: the PATH has
+nothing but a fake ``ufw``. Linux and macOS only. Uses only the standard library.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TIMEOUT = 60.0
+TIMEOUT = 75.0  # the rollback looks for expired blocks every 60 s
 
 ATTACKER = "203.0.113.50"
 PROTECTED = "198.51.100.7"
@@ -37,14 +36,14 @@ LAST = "203.0.113.70"
 # Records each call. It fails while a file called "broken" is next to the record.
 FAKE_UFW = """#!/bin/sh
 echo "$*" >> "$HAWKSIFT_UFW_CALLS"
-[ ! -e "$(dirname "$HAWKSIFT_UFW_CALLS")/broken" ]
+[ ! -e "${HAWKSIFT_UFW_CALLS%/*}/broken" ]
 """
 
 
 class Run:
     """One directory of evidence and the commands that write to it."""
 
-    def __init__(self, out: Path, work: Path) -> None:
+    def __init__(self, out: Path, work: Path, results: dict[str, bool]) -> None:
         self.out = out
         self.bin = work / "bin"
         self.python = work / "venv" / "bin" / "python"
@@ -54,9 +53,13 @@ class Run:
         self.log = out / "auth.log"
         self.whitelist = out / "whitelist.txt"
         self.output = out / "hawksift.log"
-        self.results: dict[str, bool] = {}
+        self.results = results
+        out.mkdir(exist_ok=True)
+        for path in (self.calls, self.log, self.output):
+            path.touch()
+        self.whitelist.write_text("198.51.100.0/24\n", encoding="utf-8")
         self.env = {
-            "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "PATH": str(self.bin),  # nothing else, so the real ufw cannot be found
             "HAWKSIFT_UFW_CALLS": str(self.calls),
             "HOME": str(work),
         }
@@ -70,8 +73,6 @@ class Run:
         ufw = self.bin / "ufw"
         ufw.write_text(FAKE_UFW, encoding="utf-8")
         ufw.chmod(0o755)
-        if shutil.which("ufw", path=self.env["PATH"]) != str(ufw):
-            raise SystemExit("The fake ufw is not the one that would run: nothing started")
         venv.create(self.python.parents[1], with_pip=True)
         pip = [str(self.python), "-m", "pip", "install", "-q", "--disable-pip-version-check"]
         # From a copy: building in the repository would reuse old files left in ``build``.
@@ -184,22 +185,13 @@ def check_health(run: Run) -> None:
     run.record("--help works", shown.returncode == 0 and "--auto-block" in shown.stdout)
 
 
-def check_simulation(run: Run) -> None:
-    process = run.start("--dry-run")
+def check_blocking(run: Run, simulated: Run) -> None:
+    """The same attack against ``--auto-block`` and, for the whole time, ``--dry-run``."""
+    dry = simulated.start("--dry-run")
+    process = None
     try:
-        run.attack(ATTACKER)
-        reported = wait_until(lambda: "Simulated action" in run.printed())
-        run.record("--dry-run reports the attack", reported)
-        run.record(
-            "--dry-run does not call ufw or save a row", not (run.ufw() or run.rows(ATTACKER))
-        )
-    finally:
-        stop(process)
-
-
-def check_blocking(run: Run) -> None:
-    process = run.start("--auto-block")
-    try:
+        process = run.start("--auto-block")
+        simulated.attack(ATTACKER)
         # They go together: once the last one is blocked, the others had their chance.
         run.attack(PROTECTED)
         run.attack(INJECTOR, user=f"invalid user x from {INJECTED}")
@@ -208,6 +200,19 @@ def check_blocking(run: Run) -> None:
         run.record(
             "an attack ends in one ufw rule and one active row",
             done and run.rule_calls("prepend", ATTACKER) == 1 and run.rows(ATTACKER) == [1],
+        )
+        broken = run.out / "broken"
+        broken.touch()
+        run.attack(LAST)
+        failed = wait_until(lambda: run.rule_calls("prepend", LAST) > 0)
+        time.sleep(1)
+        run.record("if ufw fails, no active row is left", failed and 1 not in run.rows(LAST))
+        broken.unlink()
+        run.expire(ATTACKER)
+        run.record(
+            "an expired block is removed from ufw and from the database",
+            wait_until(lambda: run.rows(ATTACKER) == [0])
+            and run.rule_calls("delete", ATTACKER) == 1,
         )
         run.record(
             "an IP in the whitelist is not blocked",
@@ -220,28 +225,25 @@ def check_blocking(run: Run) -> None:
             and not any(INJECTED in call for call in run.ufw())
             and not run.rows(INJECTED),
         )
-        broken = run.out / "broken"
-        broken.touch()
-        run.attack(LAST)
-        failed = wait_until(lambda: run.rule_calls("prepend", LAST) > 0)
-        time.sleep(1)
-        run.record("if ufw fails, no active row is left", failed and 1 not in run.rows(LAST))
-        broken.unlink()
+        run.record("--dry-run reports the attack", "Simulated action" in simulated.printed())
+        run.record(
+            "--dry-run does not call ufw or save a row",
+            dry.poll() is None and not (simulated.ufw() or simulated.rows(ATTACKER)),
+        )
     finally:
-        code = stop(process)
-    run.record("SIGTERM ends it with code 0", code == 0)
+        codes = [stop(started) for started in (process, dry) if started is not None]
+    run.record("SIGTERM ends it with code 0", codes == [0, 0])
 
 
-def check_rollback(run: Run) -> None:
-    run.expire(ATTACKER)
+def check_restart(run: Run) -> None:
+    run.expire(INJECTOR)
     process = run.start("--auto-block")
     try:
-        undone = wait_until(lambda: run.rows(ATTACKER) == [0])
+        undone = wait_until(lambda: run.rows(INJECTOR) == [0])
         run.record(
-            "after a restart, an expired block is removed from ufw and from the database",
-            undone and run.rule_calls("delete", ATTACKER) == 1,
+            "a block that expired while it was stopped is removed at the next start",
+            undone and run.rule_calls("delete", INJECTOR) == 1,
         )
-        run.record("a block that has not expired stays", run.rows(INJECTOR) == [1])
     finally:
         stop(process)
 
@@ -260,25 +262,28 @@ def main(argv: list[str] | None = None) -> int:
     if os.name == "nt":
         print("On Windows use scripts/e2e_wsl.ps1: this one needs a fake ufw", file=sys.stderr)
         return 2
+    # So that a SIGTERM also stops what was started and deletes what was installed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     out = (args.out or Path(tempfile.mkdtemp(prefix="hawksift-verify-"))).resolve()
-    out.mkdir(parents=True, exist_ok=args.out is None)
+    if args.out:
+        out.mkdir(parents=True)
+    results: dict[str, bool] = {}
     with tempfile.TemporaryDirectory(prefix="hawksift-install-") as work:
-        run = Run(out, Path(work))
-        for path in (run.calls, run.log, run.output):
-            path.touch()
-        run.whitelist.write_text("198.51.100.0/24\n", encoding="utf-8")
+        run = Run(out, Path(work), results)
+        simulated = Run(out / "dry-run", Path(work), results)
         run.install()
-        for check in (check_health, check_simulation, check_blocking, check_rollback):
-            check(run)
+        check_health(run)
+        check_blocking(run, simulated)
+        check_restart(run)
         check_benchmark(run)
         # HawkSift prints one on purpose for each ufw failure, and only LAST had one.
-        output = run.printed()
+        output = run.printed() + simulated.printed()
         run.record(
             "no unexpected traceback in the output",
             output.count("Traceback") == output.count("Could not run the UFW command") == 1,
         )
-    failed = [name for name, ok in run.results.items() if not ok]
-    print(f"\n{len(run.results) - len(failed)} of {len(run.results)} passed. Evidence: {out}")
+    failed = [name for name, ok in results.items() if not ok]
+    print(f"\n{len(results) - len(failed)} of {len(results)} passed. Evidence: {out}")
     return 1 if failed else 0
 
 

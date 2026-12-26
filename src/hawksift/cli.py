@@ -42,7 +42,7 @@ from hawksift.services.monitor import WindowMonitor
 from hawksift.services.rollback import RollbackWorker
 from hawksift.services.sanitizer import LogSanitizer
 from hawksift.services.tailer import LogTailer
-from hawksift.services.whitelist import Whitelist
+from hawksift.services.whitelist import Whitelist, WhitelistError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +69,8 @@ def _positive_float(value: str) -> float:
         raise argparse.ArgumentTypeError("must be a positive number")
     return number
 
+
+DEFAULT_WHITELIST = "whitelist.txt"
 
 LLM_HELP = (
     "provider[:model]: heuristic (no LLM), groq, ollama, lmstudio, openrouter or "
@@ -200,7 +202,12 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"{LLM_HELP} (default: heuristic, no network)",
     )
     _add_llm_options(parser)
-    parser.add_argument("--whitelist", default="whitelist.txt")
+    parser.add_argument(
+        "--whitelist",
+        help="file with the IPs and CIDR ranges that are never blocked, one per line "
+        f"(default: {DEFAULT_WHITELIST}). It must exist if you give it or use --auto-block, "
+        "which also requires every line to be valid",
+    )
     parser.add_argument(
         "--db",
         default="threat_intel.db",
@@ -402,12 +409,20 @@ def watch_main(argv: list[str]) -> int:
     if args.journal_unit and not args.journal:
         parser.error("--journal-unit requires --journal")
     setup_logging(json_format=args.json_logs)
+    try:
+        whitelist = Whitelist.from_file(
+            DEFAULT_WHITELIST if args.whitelist is None else args.whitelist,
+            required=args.auto_block or args.whitelist is not None,
+            strict=args.auto_block,
+        )
+    except WhitelistError as error:
+        LOGGER.error("Not starting: %s", error)
+        return 1
     detector = build_detector(args.llm, _credentials(args))
 
     database = DatabaseManager(args.db)
     firewall = NetshAdapter() if os.name == "nt" else UfwAdapter()
     geoip = HTTPXGeoIPAdapter()
-    whitelist = Whitelist.from_file(args.whitelist)
 
     analyzer = SOCAnalyzer(
         detector,

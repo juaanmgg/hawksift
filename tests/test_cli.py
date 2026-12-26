@@ -130,8 +130,13 @@ def test_cli_stops_with_an_error_if_clients_can_write_whole_lines(
         patch("hawksift.cli.RollbackWorker") as worker_class,
         patch("hawksift.cli.run_analysis_cycle") as cycle,
     ):
+        whitelist = tmp_path / "whitelist.txt"
+        whitelist.touch()
         result = cli.main(
-            ["--log", "error.log", "--auto-block", "--db", str(tmp_path / "threats.db")]
+            [
+                *("--log", "error.log", "--auto-block"),
+                *("--db", str(tmp_path / "threats.db"), "--whitelist", str(whitelist)),
+            ]
         )
 
     assert result == 1

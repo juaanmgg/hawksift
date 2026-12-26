@@ -11,6 +11,8 @@ IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 _MAPPED = ipaddress.IPv6Network("::ffff:0:0/96")
+_MAX_SHOWN = 10
+_COMPATIBLE = ipaddress.IPv6Network("::/96")
 
 DEFAULT_ENTRIES: tuple[str, ...] = ("127.0.0.0/8", "::1")
 
@@ -45,13 +47,17 @@ class Whitelist:
     def add(self, entry: str) -> bool:
         """Adds an IP or network; returns ``False`` if the entry is invalid."""
         try:
-            network = ipaddress.ip_network(entry.strip(), strict=False)
+            written = ipaddress.ip_interface(entry.strip())
         except ValueError:
             return False
-        if network.version == 6 and network.subnet_of(_MAPPED):
-            # ``normalize_ip`` turns these addresses into IPv4, so their network goes too.
-            first = int(network.network_address) - int(_MAPPED.network_address)
-            network = ipaddress.IPv4Network((first, network.prefixlen - _MAPPED.prefixlen))
+        network: IPNetwork = written.network
+        if isinstance(network, ipaddress.IPv6Network):
+            if network.subnet_of(_MAPPED):
+                # ``normalize_ip`` turns these addresses into IPv4, so their network goes too.
+                first = int(network.network_address) - int(_MAPPED.network_address)
+                network = ipaddress.IPv4Network((first, network.prefixlen - _MAPPED.prefixlen))
+            elif written.ip in _MAPPED or ("." in entry and written.ip in _COMPATIBLE):
+                return False  # an IPv4 prefix (/24) or an old notation: no IPv4 would match
         self._networks.append(network)
         return True
 
@@ -76,14 +82,22 @@ class Whitelist:
         text = _read(Path(path), required=required)
         if text is None:
             return whitelist
-        lines = [line.split("#", 1)[0].strip() for line in text.split("\n")]
+        lines = [line.split("#", 1)[0].strip() for line in text.splitlines()]
         entries = [(number, entry) for number, entry in enumerate(lines, 1) if entry]
         invalid = [(number, entry) for number, entry in entries if not whitelist.add(entry)]
         if invalid and strict:
-            found = ", ".join(f"line {number}: {entry!r}" for number, entry in invalid)
-            raise WhitelistError(f"the whitelist {path} has invalid IPs or CIDR ranges ({found})")
+            # Not their contents: it could be the wrong file, with something private in it.
+            found = ", ".join(f"line {number}" for number, _ in invalid[:_MAX_SHOWN])
+            more = f" and {len(invalid) - _MAX_SHOWN} more" if len(invalid) > _MAX_SHOWN else ""
+            raise WhitelistError(
+                f"the whitelist {path} has entries that are not a valid IP or CIDR range "
+                f"({found}{more})"
+            )
         for _, entry in invalid:
             LOGGER.warning("Invalid whitelist entry ignored: %r", entry, extra={"entry": entry})
+        for network in whitelist._networks:
+            if network.prefixlen == 0:
+                LOGGER.warning("The whitelist protects every IPv%d address", network.version)
         if strict and not entries:
             LOGGER.warning("The whitelist is empty: it protects no address of yours")
         return whitelist
@@ -96,7 +110,7 @@ def _read(path: Path, *, required: bool) -> str | None:
     except FileNotFoundError:
         if not required:
             return None
-        raise WhitelistError(f"the whitelist {path.absolute()} does not exist") from None
+        raise WhitelistError(f"the whitelist {path} does not exist") from None
     except UnicodeDecodeError:
         text = "\0"
     except OSError as error:

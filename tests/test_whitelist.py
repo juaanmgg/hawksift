@@ -59,14 +59,48 @@ def test_a_missing_file_is_refused_only_when_required(path: Path) -> None:
         Whitelist.from_file(path, required=True)
 
 
-def test_strict_names_every_invalid_line(path: Path) -> None:
-    path.write_text(f"{PROTECTED}\nmy-office.example\n\n10.0.0.1-10.0.0.9 # x\n", encoding="utf-8")
+def test_strict_says_which_lines_are_invalid_but_not_what_they_say(path: Path) -> None:
+    """It may be the wrong file, for example one with keys."""
+    path.write_text(f"{PROTECTED}\nmy-secret\n\n10.0.0.1-10.0.0.9 # x\n", encoding="utf-8")
 
-    with pytest.raises(WhitelistError) as error:
+    with pytest.raises(WhitelistError, match=r"line 2, line 4\)") as error:
         Whitelist.from_file(path, strict=True)
 
-    assert "line 2: 'my-office.example'" in str(error.value)
-    assert "line 4: '10.0.0.1-10.0.0.9'" in str(error.value)
+    assert "my-secret" not in str(error.value)
+
+
+def test_strict_does_not_list_thousands_of_lines(path: Path) -> None:
+    path.write_text("x\n" * 5000, encoding="utf-8")
+
+    with pytest.raises(WhitelistError, match="and 4990 more") as error:
+        Whitelist.from_file(path, strict=True)
+
+    assert len(str(error.value)) < 500
+
+
+@pytest.mark.parametrize("line_break", ["\u2028", "\x0b", "\x85"])
+def test_a_comment_ends_at_any_line_break(path: Path, line_break: str) -> None:
+    path.write_text(f"10.0.0.1 # office{line_break}{PROTECTED}\n", encoding="utf-8")
+
+    assert PROTECTED in Whitelist.from_file(path, strict=True)
+
+
+@pytest.mark.parametrize(
+    "entry", ["::ffff:203.0.113.10/32", "::ffff:203.0.113.0/24", "::ffff:0:0/95", "::203.0.113.10"]
+)
+def test_an_ipv4_written_as_ipv6_that_would_protect_nothing_is_invalid(entry: str) -> None:
+    assert Whitelist().add(entry) is False
+
+
+@pytest.mark.parametrize("entry", ["203.0.113.10/0.0.0.0", "::/0"])
+def test_an_entry_that_covers_every_address_warns(
+    path: Path, caplog: pytest.LogCaptureFixture, entry: str
+) -> None:
+    path.write_text(f"{entry}\n", encoding="utf-8")
+
+    Whitelist.from_file(path)
+
+    assert "protects every IPv" in caplog.text
 
 
 @pytest.mark.parametrize(

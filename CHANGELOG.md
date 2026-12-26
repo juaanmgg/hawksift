@@ -179,6 +179,13 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Fixed
 
+- If HawkSift was cut while it blocked an IP, or could not write to its database, the
+  firewall rule could stay forever. It now records the block first, for 2 minutes, and
+  extends it when the firewall confirms; whatever is left halfway expires and is
+  undone; if the firewall refuses, it is retried until it works.
+- An IP blocked again just as its earlier block expired could end up without its rule.
+- If the LLM listed the same IP twice, HawkSift blocked it twice.
+- On Windows, a rule that somebody had already deleted was retried every minute forever.
 - The first entry of a whitelist saved with a byte order mark (some versions of Notepad) was
   ignored, and an IPv4 written as `::ffff:a.b.c.d` did not protect that IPv4.
 - On Windows, monitoring a log (`hawksift --log ...`) no longer stops the program that

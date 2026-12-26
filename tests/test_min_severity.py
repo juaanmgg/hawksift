@@ -30,7 +30,10 @@ def _process(severity: SeverityEnum, **kwargs: object) -> tuple[dict[str, list[s
         detector=detector,
         fallback=HeuristicFallbackAnalyzer(),
         sanitizer=LogSanitizer(),
-        database=MagicMock(),
+        database=MagicMock(
+            is_actively_blocked=MagicMock(return_value=False),
+            record_threat=MagicMock(return_value=False),
+        ),
         firewall=firewall,
         geoip=geoip,
         whitelist=set(),

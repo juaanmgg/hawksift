@@ -74,12 +74,13 @@ def test_end_to_end_detection_persistence_and_rollback(tmp_path) -> None:
     assert inactive == 0
 
 
-def test_analyzer_processes_firewall_failure_without_persisting() -> None:
+def test_a_firewall_failure_leaves_no_row() -> None:
     detector = MagicMock()
     detector.analyze.return_value = ThreatReport(
         threats=[ThreatItem(ip="198.51.100.8", type="Scanner", severity=SeverityEnum.MEDIUM)]
     )
     database = MagicMock()
+    database.is_actively_blocked.return_value = False
     firewall = MagicMock(spec=FirewallAdapter)
     firewall.block_ip.return_value = False
     analyzer = SOCAnalyzer(
@@ -97,7 +98,8 @@ def test_analyzer_processes_firewall_failure_without_persisting() -> None:
     result = analyzer.process({"198.51.100.8": ["error"]})
 
     assert result["actions"] == ["Firewall error: 198.51.100.8"]
-    database.record_threat.assert_not_called()
+    firewall.unblock_ip.assert_called_once_with("198.51.100.8")
+    database.forget_block.assert_called_once_with("198.51.100.8")
 
 
 @pytest.mark.parametrize("mode", [{}, {"auto_block": True, "dry_run": True}])

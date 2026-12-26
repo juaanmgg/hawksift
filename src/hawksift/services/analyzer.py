@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from hawksift.adapters.database import DatabaseManager
 from hawksift.adapters.firewall.base import FirewallAdapter
 from hawksift.adapters.geo import UNKNOWN_COUNTRY, GeoIPProvider
-from hawksift.domain.models import SeverityEnum, ThreatReport
+from hawksift.domain.models import SeverityEnum, ThreatItem, ThreatReport
 from hawksift.domain.ports import ThreatDetector
 from hawksift.services.countries import CountryRecorder
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
@@ -14,6 +14,10 @@ from hawksift.services.sanitizer import LogSanitizer
 from hawksift.services.whitelist import IPAddress, Whitelist, normalize_ip
 
 LOGGER = logging.getLogger(__name__)
+
+# How long the row of a block lasts until the firewall confirms the rule. If HawkSift is cut
+# in between, the row expires and the rollback removes the rule, if there is one.
+UNCONFIRMED_HOURS = 2 / 60
 
 
 class SOCAnalyzer:
@@ -124,16 +128,12 @@ class SOCAnalyzer:
                 LOGGER.info("Simulated action", extra={"ip": ip, "type": threat.type})
                 continue
 
-            if not self.firewall.block_ip(ip):
+            if self.database.is_actively_blocked(ip):  # twice in the report, for example
+                actions.append(f"Already blocked: {ip}")
+                continue
+            if not self._block(ip, threat):
                 actions.append(f"Firewall error: {ip}")
                 continue
-            self.database.record_threat(
-                ip,
-                UNKNOWN_COUNTRY,
-                threat.type,
-                threat.severity.value,
-                self.ban_time_hours,
-            )
             blocked.append(ip)
             actions.append(f"Blocked: {ip} - {threat.type}")
             LOGGER.info(
@@ -143,6 +143,23 @@ class SOCAnalyzer:
         if self.countries and blocked:
             self.countries.add(blocked)
         return {"actions": actions}
+
+    def _block(self, ip: str, threat: ThreatItem) -> bool:
+        """Blocks ``ip`` so that, wherever it is cut, a rule always has a row that undoes it."""
+        row = (ip, UNKNOWN_COUNTRY, threat.type, threat.severity.value)
+        is_new = self.database.record_threat(*row, UNCONFIRMED_HOURS)
+        blocked = self.firewall.block_ip(ip)
+        if blocked and self.database.record_threat(*row, self.ban_time_hours):
+            # It took so long that the rollback closed the first row, and maybe removed the rule.
+            blocked = self.firewall.block_ip(ip)
+        if blocked:
+            return True
+        # ufw saves a rule before loading it, so a failure may leave the rule there.
+        if self.firewall.unblock_ip(ip) and is_new:
+            self.database.forget_block(ip)
+        else:  # the rollback insists until the rule is gone
+            self.database.set_expiry(ip, 0)
+        return False
 
 
 AnalyzerService = SOCAnalyzer

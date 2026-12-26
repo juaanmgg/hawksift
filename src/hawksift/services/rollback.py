@@ -48,8 +48,20 @@ class RollbackWorker:
 
     def _process_expired(self) -> None:
         for ip in self.database.get_expired_ips():
-            if self.firewall.unblock_ip(ip):
-                self.database.mark_unblocked(ip)
-                LOGGER.info("IP unblocked after expiring", extra={"ip": ip})
-            else:
+            removed = self.firewall.unblock_ip(ip)
+            if not removed:
                 LOGGER.error("Could not unblock expired IP", extra={"ip": ip})
+            elif self.database.mark_unblocked(ip):
+                LOGGER.info("IP unblocked after expiring", extra={"ip": ip})
+                continue
+            # A command that fails may have removed the rule too.
+            if self.database.is_actively_blocked(ip):
+                self._restore(ip)
+
+    def _restore(self, ip: str) -> None:
+        """The analysis blocked ``ip`` again just before its old rule, the same, was removed."""
+        if self.firewall.block_ip(ip):
+            LOGGER.info("IP blocked again while its old block expired", extra={"ip": ip})
+        else:  # without a rule it cannot be taken as blocked
+            self.database.set_expiry(ip, 0)
+            LOGGER.error("Could not restore the block of an IP", extra={"ip": ip})

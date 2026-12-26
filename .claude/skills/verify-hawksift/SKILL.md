@@ -32,8 +32,8 @@ the output says `Monitoring log file`, and it waits for that by itself.
 | Undo | The block expires, with HawkSift running or stopped | 24 h of ban; then one `delete deny from IP` call and `active = 0` |
 | Measure | `hawksift evaluate` | No figure worse than `bench/baseline.json` |
 
-It also checks the installed version, that no row is left when `ufw` cannot block, that SIGTERM
-ends with code 0 and that no unexpected traceback is printed.
+It also checks the installed version, that a block which `ufw` refuses or that is cut halfway
+is undone, that SIGTERM ends with code 0 and that no unexpected traceback is printed.
 
 ## Evidence
 

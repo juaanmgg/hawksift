@@ -14,6 +14,8 @@ class UfwAdapter(FirewallAdapter):
 
     @staticmethod
     def _run(command: list[str]) -> bool:
+        # Without a time limit: ufw empties its chains before it fills them again, and killing
+        # it in between would leave the server without its own rules.
         try:
             subprocess.run(
                 command,
@@ -48,4 +50,33 @@ class UfwAdapter(FirewallAdapter):
             return False
         # ``ufw delete`` finds the rule by its specification, not its position, so it
         # removes the same rule created with ``prepend``.
-        return self._run(["ufw", "delete", "deny", "from", ip, "to", "any"])
+        removed = self._run(["ufw", "delete", "deny", "from", ip, "to", "any"])
+        return removed or self._is_missing(ip)
+
+    @staticmethod
+    def _is_missing(ip: str) -> bool:
+        """With IPv6 off, ufw refuses to delete an IPv6 rule, but it does not have it either."""
+        try:
+            added = subprocess.run(
+                ["ufw", "show", "added"],
+                check=True,
+                shell=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                encoding="utf-8",
+                errors="replace",
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False  # it cannot be known, so it has to be tried again
+        address = ipaddress.ip_address(ip)
+        return not any(address in _addresses(line) for line in added.splitlines())
+
+
+def _addresses(rule: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    found = []
+    for word in rule.split():
+        try:
+            found.append(ipaddress.ip_address(word))
+        except ValueError:
+            continue
+    return found

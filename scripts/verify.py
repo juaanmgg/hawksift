@@ -34,10 +34,13 @@ INJECTED = "192.0.2.1"
 INJECTOR = "203.0.113.60"
 LAST = "203.0.113.70"
 LOCATED = "203.0.113.80"
+CUT = "203.0.113.90"
 
-# Records each call. It fails while a file called "broken" is next to the record.
+# Records each call. While a file called "slow" or "broken" is next to the record, it takes
+# a while or fails.
 FAKE_UFW = """#!/bin/sh
 echo "$*" >> "$HAWKSIFT_UFW_CALLS"
+[ ! -e "${HAWKSIFT_UFW_CALLS%/*}/slow" ] || /bin/sleep 5
 [ ! -e "${HAWKSIFT_UFW_CALLS%/*}/broken" ]
 """
 
@@ -165,10 +168,12 @@ class Run:
         connection = sqlite3.connect(self.db)
         try:
             query = "SELECT expires_at FROM threats WHERE ip = ?"
-            expires_at = datetime.fromisoformat(connection.execute(query, (ip,)).fetchone()[0])
+            row = connection.execute(query, (ip,)).fetchone()
         finally:
             connection.close()
-        return (expires_at - datetime.now(timezone.utc)).total_seconds() / 3600
+        if row is None:
+            return float("nan")  # no comparison with it is true
+        return (datetime.fromisoformat(row[0]) - datetime.now(timezone.utc)).total_seconds() / 3600
 
     def expire(self, ip: str) -> None:
         connection = sqlite3.connect(self.db)
@@ -275,9 +280,17 @@ def check_blocking(run: Run, watched: dict[str, Run]) -> None:
     run.attack(LAST)
     failed = wait_until(lambda: run.rule_calls("prepend", LAST) > 0)
     time.sleep(1)
-    run.record("if ufw cannot block, no active row is left", failed and not run.rows(LAST))
+    run.record(
+        "if ufw cannot block, the block is not taken as done", failed and run.hours_left(LAST) <= 0
+    )
     broken.unlink()
-    run.expire(ATTACKER)
+    before = run.rule_calls("delete", LAST)
+    run.expire(ATTACKER)  # now, so that both go in the same pass
+    cleaned = wait_until(lambda: run.rows(LAST) == [0])
+    run.record(
+        "what a failed ufw may have left is removed when it works again",
+        cleaned and run.rule_calls("delete", LAST) > before,
+    )
     undone = wait_until(lambda: run.rows(ATTACKER) == [0])
     time.sleep(1)  # the rest of the same pass
     run.record(
@@ -325,7 +338,16 @@ def check_restart(run: Run) -> None:
         "--geoip asks ipwhois.app, and only after blocking",
         asked and "ipwhois.app" in first and first.endswith("True") and 1 in run.rows(LOCATED),
     )
-    stop(process)
+    (run.out / "slow").touch()
+    run.attack(CUT)
+    blocking = wait_until(lambda: run.rule_calls("prepend", CUT) == 1)
+    process.kill()
+    process.wait()
+    run.record(
+        "killed while it blocks, it leaves a row that expires soon and undoes the rule",
+        blocking and run.rows(CUT) == [1] and run.hours_left(CUT) < 0.1,
+    )
+    (run.out / "slow").unlink()
 
 
 def check_benchmark(run: Run) -> None:
@@ -364,11 +386,11 @@ def main(argv: list[str] | None = None) -> int:
             check_benchmark(run)
         finally:
             kill_all()  # before the fake ufw is deleted
-        # HawkSift prints one on purpose for each ufw failure, and only LAST had one.
+        # HawkSift prints one on purpose for each ufw failure, and LAST had at least two.
         output = "".join(one.printed() for one in (run, *watched.values()))
         run.record(
             "no unexpected traceback in the output",
-            output.count("Traceback") == output.count("Could not run the UFW command") == 1,
+            output.count("Traceback") == output.count("Could not run the UFW command") >= 2,
         )
     failed = [name for name, ok in results.items() if not ok]
     print(f"\n{len(results) - len(failed)} of {len(results)} passed. Evidence: {out}")

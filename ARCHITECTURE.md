@@ -41,6 +41,7 @@ src/hawksift/
     ├── candidates.py
     ├── collector.py
     ├── correlation.py
+    ├── countries.py
     ├── cycle.py
     ├── heuristic.py
     ├── log_lines.py
@@ -72,11 +73,11 @@ src/hawksift/
   `run_analysis_cycle` (`cycle.py`) merges its findings with the short window's, with a
   context note per IP; monitoring and the benchmark use that same cycle.
 - **GeoIP** (`src/hawksift/adapters/geo.py`): `HTTPXGeoIPAdapter` uses HTTPS, a timeout,
-  retries and a TTL cache. It only exists with `--geoip`, and `SOCAnalyzer` calls it once the
-  IPs of the cycle are blocked and recorded.
+  retries and a TTL cache. It only exists with `--geoip`, and `CountryRecorder` calls it
+  from its own thread once the IPs are blocked and recorded.
 - **Benchmark** (`src/hawksift/bench`): `generator` creates labeled, reproducible synthetic
   scenarios; `evaluation` replays them through the real pipeline (simulated clock, a
-  firewall that only takes notes, temporary SQLite, GeoIP without network) and computes the
+  firewall that only takes notes, temporary SQLite, no GeoIP) and computes the
   metrics.
 - **Ports** (`src/hawksift/domain/ports.py`): `ThreatDetector` is the contract for any LLM;
   `SOCAnalyzer` accepts `None` to use only the heuristic engine.

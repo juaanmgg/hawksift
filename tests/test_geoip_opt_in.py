@@ -1,17 +1,20 @@
 """GeoIP sends IPs to a third party: only if the person asks, and never before blocking."""
 
+import gzip
 import sqlite3
 from pathlib import Path
+from threading import Event
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from hawksift import cli
 from hawksift.adapters.database import DatabaseManager
 from hawksift.adapters.firewall.base import FirewallAdapter
-from hawksift.adapters.geo import GeoIPProvider
-from hawksift.services import analyzer as analyzer_module
+from hawksift.adapters.geo import GeoIPProvider, HTTPXGeoIPAdapter
 from hawksift.services.analyzer import SOCAnalyzer
+from hawksift.services.countries import MAX_WAITING, CountryRecorder
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
 from hawksift.services.sanitizer import LogSanitizer
 
@@ -41,6 +44,12 @@ def make(tmp_path: Path, geoip: GeoIPProvider | None, events: list[str]) -> SOCA
     )
 
 
+def look_up_all(analyzer: SOCAnalyzer) -> None:
+    analyzer.process({ip: ssh_failures(ip) for ip in IPS})
+    assert analyzer.countries is not None
+    analyzer.countries.wait()
+
+
 def countries(tmp_path: Path) -> list[str]:
     with sqlite3.connect(tmp_path / "threats.db") as connection:
         return [row[0] for row in connection.execute("SELECT country FROM threats ORDER BY ip")]
@@ -55,7 +64,7 @@ def test_every_ip_is_blocked_and_recorded_before_the_first_lookup(tmp_path: Path
         return "ES"
 
     geoip.get_country.side_effect = look_up
-    make(tmp_path, geoip, events).process({ip: ssh_failures(ip) for ip in IPS})
+    look_up_all(make(tmp_path, geoip, events))
 
     assert events == [
         *(f"block {ip}" for ip in IPS),
@@ -70,22 +79,75 @@ def test_without_geoip_the_country_is_unknown(tmp_path: Path) -> None:
     assert countries(tmp_path) == ["Unknown", "Unknown"]
 
 
-def test_a_slow_provider_does_not_hold_the_analysis(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    clock = [0.0]
-    monkeypatch.setattr(analyzer_module.time, "monotonic", lambda: clock[0])
+def test_a_provider_that_never_answers_does_not_hold_the_analysis(tmp_path: Path) -> None:
+    answer = Event()
     geoip = MagicMock(spec=GeoIPProvider)
+    geoip.get_country.side_effect = lambda _: answer.wait(30) and "ES"
+    events: list[str] = []
+    analyzer = make(tmp_path, geoip, events)
 
-    def look_up(_: str) -> str:
-        clock[0] += analyzer_module.LOOKUP_SECONDS
-        return "ES"
+    analyzer.process({IPS[0]: ssh_failures(IPS[0])})
+    analyzer.process({IPS[1]: ssh_failures(IPS[1])})
 
-    geoip.get_country.side_effect = look_up
-    make(tmp_path, geoip, []).process({ip: ssh_failures(ip) for ip in IPS})
+    assert events == [f"block {ip}" for ip in IPS]
+    assert countries(tmp_path) == ["Unknown", "Unknown"]
+    answer.set()
+    assert analyzer.countries is not None
+    analyzer.countries.wait()
+    assert countries(tmp_path) == ["ES", "ES"]
 
-    assert geoip.get_country.call_count == 1
-    assert countries(tmp_path) == ["ES", "Unknown"]
+
+def test_a_failed_lookup_does_not_stop_the_next_ones(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    geoip = MagicMock(spec=GeoIPProvider)
+    geoip.get_country.side_effect = [RuntimeError("odd"), "ES"]
+    look_up_all(make(tmp_path, geoip, []))
+
+    assert countries(tmp_path) == ["Unknown", "ES"]
+    assert "Could not record the country" in caplog.text
+
+
+def test_the_ips_waiting_for_a_country_are_bounded(caplog: pytest.LogCaptureFixture) -> None:
+    release = Event()
+    geoip = MagicMock(spec=GeoIPProvider)
+    geoip.get_country.side_effect = lambda _: release.wait(30) and "ES"
+    recorder = CountryRecorder(geoip, MagicMock())
+
+    recorder.add(["203.0.113.1"] * (MAX_WAITING + 5))
+    release.set()
+
+    assert "some countries will not be recorded" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("answer", "country"),
+    [
+        (b'{"country": "Spain"}', "Spain"),
+        ('{"country": "Côte d\'Ivoire"}'.encode(), "Côte d'Ivoire"),
+        (b'{"country": "' + b"x" * 101 + b'"}', "Unknown"),
+        (b'{"country": "' + b"x" * 100_000 + b'"}', "Unknown"),
+        (rb'{"country": "\ud800"}', "Unknown"),
+        (rb'{"country": "Spain\nforged line"}', "Unknown"),
+        (b'{"country": ["Spain"]}', "Unknown"),
+        (b"[" * 60_000, "Unknown"),
+        (b"", "Unknown"),
+    ],
+)
+def test_odd_answers_of_the_provider_are_an_unknown_country(answer: bytes, country: str) -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=answer))
+    with httpx.Client(transport=transport) as client:
+        assert HTTPXGeoIPAdapter(client=client).get_country(IPS[0]) == country
+
+
+def test_a_compressed_answer_is_not_expanded() -> None:
+    bomb = gzip.compress(b'{"country": "Spain"}')
+    headers = {"Content-Encoding": "gzip"}
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, headers=headers, stream=httpx.ByteStream(bomb))
+    )
+    with httpx.Client(transport=transport) as client:
+        assert HTTPXGeoIPAdapter(client=client).get_country(IPS[0]) == "Unknown"
 
 
 @pytest.mark.parametrize("asked", [False, True])
@@ -106,4 +168,3 @@ def test_cli_only_creates_the_geoip_client_if_asked(tmp_path: Path, asked: bool)
         assert cli.main(arguments) == 0
 
     assert geoip_class.called is asked
-    assert geoip_class.return_value.close.called is asked

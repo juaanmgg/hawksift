@@ -93,7 +93,7 @@ project uses [semantic versioning](https://semver.org/).
   sudo hawksift --log /var/log/auth.log --auto-block --geoip
   ```
 
-  With it, HawkSift blocks first and asks later, for 10 s at most in each analysis. The
+  With it, HawkSift blocks first and asks later, without holding the analysis. The
   `IP blocked` log line no longer has the country: it goes in its own line.
 
 ### Security

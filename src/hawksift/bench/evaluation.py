@@ -19,7 +19,6 @@ from typing import Any
 
 from hawksift.adapters.database import DatabaseManager
 from hawksift.adapters.firewall.base import FirewallAdapter
-from hawksift.adapters.geo import UNKNOWN_COUNTRY, GeoIPProvider
 from hawksift.bench.generator import Dataset, Label, LogEvent, Source
 from hawksift.domain.models import SeverityEnum, ThreatReport
 from hawksift.domain.ports import ThreatDetector
@@ -123,13 +122,6 @@ class RecordingFirewall(FirewallAdapter):
         return True
 
 
-class OfflineGeoIP(GeoIPProvider):
-    """GeoIP that never goes to the network: the evaluation sends no data out."""
-
-    def get_country(self, ip: str) -> str:
-        return UNKNOWN_COUNTRY
-
-
 class CountingDetector:
     """Wraps a detector to count calls and failures.
 
@@ -196,7 +188,7 @@ def replay(
             LogSanitizer(),
             database,
             firewall,
-            OfflineGeoIP(),
+            None,
             whitelist,
             ban_time_hours=24,
             auto_block=True,

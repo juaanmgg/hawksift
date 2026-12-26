@@ -472,8 +472,6 @@ def watch_main(argv: list[str]) -> int:
             )
         rollback.stop()
         restore_signal_handlers(previous_handlers)
-        if geoip:
-            geoip.close()
         close_detector(detector)
     return exit_code
 

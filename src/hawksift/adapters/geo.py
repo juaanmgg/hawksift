@@ -1,6 +1,7 @@
 """HTTPS GeoIP provider with retries and a thread-safe cache."""
 
 import ipaddress
+import json
 import logging
 import threading
 import time
@@ -13,6 +14,10 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 LOGGER = logging.getLogger(__name__)
 
 UNKNOWN_COUNTRY = "Unknown"
+
+# The answer comes from a third party: a normal one is about 1 KB.
+_MAX_ANSWER_BYTES = 64 * 1024
+_MAX_COUNTRY_LENGTH = 100
 
 
 class GeoIPProvider(ABC):
@@ -50,13 +55,24 @@ class HTTPXGeoIPAdapter(GeoIPProvider):
         reraise=True,
     )
     def _fetch_country(self, ip: str) -> str:
-        response = self._client.get(f"{self.base_url}/{ip}")
-        response.raise_for_status()
-        payload: Any = response.json()
+        # Uncompressed and read in parts, so that it cannot fill the memory.
+        headers = {"Accept-Encoding": "identity"}
+        body = b""
+        with self._client.stream("GET", f"{self.base_url}/{ip}", headers=headers) as response:
+            response.raise_for_status()
+            if "Content-Encoding" in response.headers:
+                raise ValueError("The GeoIP response is compressed")
+            for chunk in response.iter_bytes():
+                body += chunk
+                if len(body) > _MAX_ANSWER_BYTES:
+                    raise ValueError("The GeoIP response is too long")
+        payload: Any = json.loads(body)
         if not isinstance(payload, dict):
             raise ValueError("The GeoIP response is not a JSON object")
         country = payload.get("country")
-        return country if isinstance(country, str) and country else UNKNOWN_COUNTRY
+        if not isinstance(country, str) or not country.isprintable():
+            return UNKNOWN_COUNTRY
+        return country if 0 < len(country) <= _MAX_COUNTRY_LENGTH else UNKNOWN_COUNTRY
 
     def get_country(self, ip: str) -> str:
         try:
@@ -73,7 +89,7 @@ class HTTPXGeoIPAdapter(GeoIPProvider):
 
         try:
             country = self._fetch_country(normalized_ip)
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError, RecursionError):
             LOGGER.warning("Could not resolve GeoIP for %s after retrying", normalized_ip)
             country = UNKNOWN_COUNTRY
 

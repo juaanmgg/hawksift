@@ -11,7 +11,6 @@ import pytest
 from hawksift import cli
 from hawksift.bench import generate_dataset, write_dataset
 from hawksift.bench.evaluation import (
-    OfflineGeoIP,
     RecordingFirewall,
     ReplaySettings,
     compare_with_baseline,
@@ -238,12 +237,11 @@ def test_load_dataset_reports_unparseable_lines(tmp_path: Path, source: str) -> 
         load_dataset(tmp_path)
 
 
-def test_recording_firewall_and_offline_geoip_have_no_side_effects() -> None:
+def test_recording_firewall_has_no_side_effects() -> None:
     firewall = RecordingFirewall()
 
     assert firewall.block_ip(ATTACKER) and firewall.unblock_ip(ATTACKER)
     assert firewall.blocked == [ATTACKER]
-    assert OfflineGeoIP().get_country(ATTACKER) == "Unknown"
 
 
 def test_cli_evaluate_text_json_and_write_baseline(

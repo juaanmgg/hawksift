@@ -23,4 +23,4 @@
 - Use Python 3.10+ with type hints and Pydantic for external contracts.
 - Keep Ruff and Mypy free of new errors and add tests for every new behavior.
 - Prefer small functions, descriptive English names and surgical changes.
-- Run `ruff check .` and `pytest` before delivering changes.
+- Run `python scripts/check.py` before delivering changes.

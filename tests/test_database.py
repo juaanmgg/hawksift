@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 
 from hawksift.adapters.database import DatabaseManager
 
@@ -121,3 +122,14 @@ def test_migration_is_idempotent_and_keeps_new_rows(tmp_path) -> None:
 
     assert db.is_actively_blocked("198.51.100.1")
     assert db.is_actively_blocked("203.0.113.5")
+
+
+def test_the_ban_time_is_in_hours(tmp_path) -> None:
+    db = DatabaseManager(str(tmp_path / "threats.db"))
+    before = datetime.now(timezone.utc)
+    db.record_threat("203.0.113.1", "ES", "Scanner", "Medium", 24)
+    with db._connection() as connection:
+        expires_at = connection.execute("SELECT expires_at FROM threats").fetchone()[0]
+
+    ban = datetime.fromisoformat(expires_at) - before
+    assert timedelta(hours=24) <= ban < timedelta(hours=24, minutes=1)

@@ -32,29 +32,10 @@ jobs:
       run: |
         uv sync --locked --extra dev --python "${{ matrix.python-version }}"
         echo "${GITHUB_WORKSPACE}/.venv/bin" >> "$GITHUB_PATH"
-        
-    - name: Lint with Ruff
-      run: |
-        ruff check .
-        ruff format --check .
-        
-    - name: Run Unit Tests
-      run: |
-        pytest
 
-    - name: Benchmark regression (synthetic scenarios, heuristic engine)
-      run: |
-        python -m hawksift.cli evaluate --seed 42 --hours 6 --baseline bench/baseline.json
+    - name: Lint, types, tests, benchmark and dependency audit
+      run: python scripts/check.py
 
-    - name: Type check with Mypy
-      run: |
-        mypy src/hawksift
-
-    - name: Audit dependencies
-      run: |
-        # pip-audit runs on 3.12 (see pyproject.toml) and checks what this job installed.
-        uv run --isolated --locked --extra dev --python 3.12 \
-          pip-audit --skip-editable --path ".venv/lib/python${{ matrix.python-version }}/site-packages"
   docker:
     runs-on: ubuntu-latest
     permissions:

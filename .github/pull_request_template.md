@@ -4,9 +4,8 @@
 
 ## How it was tested
 
-- [ ] `ruff check . && ruff format --check .`
-- [ ] `pytest` (coverage ≥ 90 %)
-- [ ] `mypy src/hawksift`
+- [ ] `python scripts/check.py`
+- [ ] `python scripts/verify.py`, if behavior changes: N of N passed
 - [ ] E2E in a VM (`scripts/e2e_vm.sh`), if it touches the firewall, CLI or packaging
 
 ## Impact on detection

@@ -12,7 +12,7 @@ from hawksift.adapters.firewall.base import FirewallAdapter
 from hawksift.cli import GracefulShutdown
 from hawksift.domain.models import SeverityEnum, ThreatItem, ThreatReport
 from hawksift.domain.ports import ThreatDetector
-from hawksift.services.analyzer import SOCAnalyzer
+from hawksift.services.analyzer import UNCONFIRMED_HOURS, SOCAnalyzer
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
 from hawksift.services.rollback import RollbackWorker
 from hawksift.services.sanitizer import LogSanitizer
@@ -307,5 +307,51 @@ def test_a_failed_undo_that_removes_the_rule_of_a_renewed_block_restores_it(
     monkeypatch.setattr(firewall, "unblock_ip", fails_after_removing)
     undo_expired(BlockedMeanwhile(database, lambda: analyze(database, firewall)), firewall)
 
+    assert database.is_actively_blocked(IP)
+    assert firewall.rules == {IP}
+
+
+def test_a_rule_restored_for_a_block_that_was_refused_meanwhile_is_removed(
+    database: DatabaseManager, clock: Clock
+) -> None:
+    """Two processes: one restores the rule of a row that the other is about to delete."""
+    firewall = Firewall()
+    analyze(database, firewall)
+    clock.advance(hours=25)
+
+    def being_blocked() -> None:
+        database.record_threat(IP, "Unknown", "Scanner", "High", UNCONFIRMED_HOURS)
+        firewall.before = lambda: database.forget_block(IP)
+
+    undo_expired(BlockedMeanwhile(database, being_blocked), firewall)
+
+    assert count_rows(database) == 0
+    assert firewall.rules == set()
+
+
+def test_a_block_confirmed_while_a_restored_rule_is_removed_keeps_its_rule(
+    database: DatabaseManager, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firewall = Firewall()
+    analyze(database, firewall)
+    clock.advance(hours=25)
+    remove = firewall.unblock_ip
+    removals: list[str] = []
+
+    def block_again_before_the_second(ip: str) -> bool:
+        removals.append(ip)
+        if len(removals) == 2:
+            firewall.before = lambda: None
+            analyze(database, firewall)
+        return remove(ip)
+
+    def being_blocked() -> None:
+        database.record_threat(IP, "Unknown", "Scanner", "High", UNCONFIRMED_HOURS)
+        firewall.before = lambda: database.forget_block(IP)
+
+    monkeypatch.setattr(firewall, "unblock_ip", block_again_before_the_second)
+    undo_expired(BlockedMeanwhile(database, being_blocked), firewall)
+
+    assert len(removals) == 2
     assert database.is_actively_blocked(IP)
     assert firewall.rules == {IP}

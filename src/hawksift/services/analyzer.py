@@ -155,7 +155,7 @@ class SOCAnalyzer:
         if blocked:
             return True
         # ufw saves a rule before loading it, so a failure may leave the rule there.
-        if self.firewall.unblock_ip(ip) and is_new:
+        if self.firewall.undo_refused_block(ip) and is_new:
             self.database.forget_block(ip)
         else:  # the rollback insists until the rule is gone
             self.database.set_expiry(ip, 0)

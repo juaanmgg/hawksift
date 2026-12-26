@@ -62,6 +62,10 @@ class RollbackWorker:
         """The analysis blocked ``ip`` again just before its old rule, the same, was removed."""
         if self.firewall.block_ip(ip):
             LOGGER.info("IP blocked again while its old block expired", extra={"ip": ip})
+            if not self.database.is_actively_blocked(ip):  # refused meanwhile to who asked for it
+                self.firewall.unblock_ip(ip)
+                if self.database.is_actively_blocked(ip):  # and blocked again just before that
+                    self._restore(ip)
         else:  # without a rule it cannot be taken as blocked
             self.database.set_expiry(ip, 0)
             LOGGER.error("Could not restore the block of an IP", extra={"ip": ip})

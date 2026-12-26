@@ -133,7 +133,7 @@ def test_netsh_unblock_of_a_rule_that_does_not_exist_is_done(
         ("203.0.113.1", "ufw allow 22/tcp\nufw deny from 203.0.113.1", False),
     ],
 )
-def test_ufw_unblock_that_fails_is_done_only_if_ufw_lists_no_such_rule(
+def test_a_refused_block_is_undone_only_if_ufw_lists_no_such_rule(
     ip: str, added: str | None, undone: bool
 ) -> None:
     """With IPv6 off ufw refuses to delete an IPv6 rule, and it would be retried forever."""
@@ -144,4 +144,11 @@ def test_ufw_unblock_that_fails_is_done_only_if_ufw_lists_no_such_rule(
         raise subprocess.CalledProcessError(1, command)
 
     with patch("hawksift.adapters.firewall.ufw.subprocess.run", side_effect=run):
-        assert UfwAdapter().unblock_ip(ip) is undone
+        assert UfwAdapter().undo_refused_block(ip) is undone
+        assert UfwAdapter().unblock_ip(ip) is False  # a rule that was there may be hidden
+
+
+def test_without_ufw_a_refused_block_leaves_nothing_to_undo() -> None:
+    with patch("hawksift.adapters.firewall.ufw.subprocess.run", side_effect=FileNotFoundError):
+        assert UfwAdapter().undo_refused_block("203.0.113.10") is True
+        assert UfwAdapter().unblock_ip("203.0.113.10") is False

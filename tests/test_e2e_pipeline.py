@@ -98,7 +98,7 @@ def test_a_firewall_failure_leaves_no_row() -> None:
     result = analyzer.process({"198.51.100.8": ["error"]})
 
     assert result["actions"] == ["Firewall error: 198.51.100.8"]
-    firewall.unblock_ip.assert_called_once_with("198.51.100.8")
+    firewall.undo_refused_block.assert_called_once_with("198.51.100.8")
     database.forget_block.assert_called_once_with("198.51.100.8")
 
 

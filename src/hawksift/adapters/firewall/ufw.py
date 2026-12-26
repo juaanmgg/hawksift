@@ -50,8 +50,12 @@ class UfwAdapter(FirewallAdapter):
             return False
         # ``ufw delete`` finds the rule by its specification, not its position, so it
         # removes the same rule created with ``prepend``.
-        removed = self._run(["ufw", "delete", "deny", "from", ip, "to", "any"])
-        return removed or self._is_missing(ip)
+        return self._run(["ufw", "delete", "deny", "from", ip, "to", "any"])
+
+    def undo_refused_block(self, ip: str) -> bool:
+        # Not for a block that worked: with IPv6 off ufw does not list the IPv6 rules it
+        # keeps, and they come back when it is on again.
+        return self.unblock_ip(ip) or (self._valid_ip(ip) and self._is_missing(ip))
 
     @staticmethod
     def _is_missing(ip: str) -> bool:
@@ -66,6 +70,8 @@ class UfwAdapter(FirewallAdapter):
                 encoding="utf-8",
                 errors="replace",
             ).stdout
+        except FileNotFoundError:
+            return True  # without ufw there are no rules
         except (OSError, subprocess.SubprocessError):
             return False  # it cannot be known, so it has to be tried again
         address = ipaddress.ip_address(ip)

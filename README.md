@@ -127,8 +127,10 @@ export GROQ_API_KEY="YOUR_API_KEY"
 ```
 
 Add the protected IPs or CIDR ranges to `whitelist.txt`, one per line (for example
-`192.168.1.1` or `10.0.0.0/8`). Empty lines and `#` comments are ignored and invalid
-entries produce a warning. `127.0.0.0/8` and `::1` are always included. Whitelisted IPs
+`192.168.1.1` or `10.0.0.0/8`). Save the file as UTF-8. Empty lines and `#` comments
+are ignored. With `--auto-block`, HawkSift does not start if the file is missing or has an
+invalid line, so that a mistake in it never ends in a block; without it, an invalid line only
+produces a warning. `127.0.0.0/8` and `::1` are always included. Whitelisted IPs
 are dropped before asking the LLM, so they don't use up quota, and the analyzer checks
 them again before acting.
 
@@ -188,7 +190,8 @@ Arguments:
 - `--campaign-min-ips`: distinct IPs failing against the same SSH user within that window
   to treat them as a distributed campaign (default: `10`).
 - `--ban-time`: block duration in hours (default: `24`).
-- `--whitelist`: file of exempt IPs (default: `whitelist.txt`).
+- `--whitelist`: file of exempt IPs (default: `whitelist.txt`). It must exist if you give it
+  or use `--auto-block`.
 - `--db`: path of the SQLite database (default: `threat_intel.db`).
 - `--llm`: analyzer, as `provider[:model]` (default: `heuristic`). See
   [Choosing the LLM](#choosing-the-llm).

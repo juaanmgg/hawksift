@@ -32,7 +32,7 @@ from hawksift.providers import (
     parse_llm_spec,
 )
 from hawksift.services.analyzer import SOCAnalyzer
-from hawksift.services.candidates import CandidateSelector
+from hawksift.services.candidates import LOGIN_GRACE, CandidateSelector
 from hawksift.services.collector import UnknownFormatNotice
 from hawksift.services.correlation import LongTermCorrelator
 from hawksift.services.cycle import run_analysis_cycle
@@ -143,7 +143,7 @@ def _add_long_term_options(parser: argparse.ArgumentParser) -> None:
         "--slow-threshold",
         type=_positive_integer,
         default=10,
-        help="SSH failures from one IP in the long window to treat it as a slow attack "
+        help="failed SSH attempts from one IP in the long window to treat it as a slow attack "
         "(default: 10)",
     )
     parser.add_argument(
@@ -423,7 +423,11 @@ def watch_main(argv: list[str]) -> int:
         min_severity=resolve_min_severity(args.min_severity),
     )
     selector = CandidateSelector(
-        database, args.threshold, resolve_cooldown(args), whitelist=whitelist
+        database,
+        args.threshold,
+        resolve_cooldown(args),
+        whitelist=whitelist,
+        login_grace_seconds=LOGIN_GRACE,
     )
     rollback = RollbackWorker(database, firewall)
     tailer = build_tailer(args)
@@ -433,6 +437,7 @@ def watch_main(argv: list[str]) -> int:
     monitor = WindowMonitor(
         lambda lines: run_analysis_cycle(lines, selector, analyzer, correlator, unknown_format),
         window_seconds=args.window_seconds,
+        pending=selector.has_waiting,
     )
     rollback.start()
     previous_handlers = install_signal_handlers(rollback)
@@ -443,6 +448,7 @@ def watch_main(argv: list[str]) -> int:
         for line in tailer.follow(on_idle=monitor.tick):
             check_log_is_safe(line)
             correlator.observe(line)
+            selector.observe(line)
             monitor.add_line(line)
     except (GracefulShutdown, KeyboardInterrupt):
         LOGGER.info("SOC stopped")
@@ -453,6 +459,11 @@ def watch_main(argv: list[str]) -> int:
         LOGGER.error("Stopping, this log cannot be trusted: %s", error)
         exit_code = 1
     finally:
+        if waiting := selector.waiting_ips():
+            LOGGER.warning(
+                "Stopped before analyzing IPs that were waiting for a login: %s",
+                ", ".join(waiting),
+            )
         rollback.stop()
         restore_signal_handlers(previous_handlers)
         geoip.close()

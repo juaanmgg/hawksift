@@ -37,6 +37,7 @@ src/hawksift/
 ├── common/logging.py
 └── services/
     ├── analyzer.py
+    ├── attempts.py
     ├── candidates.py
     ├── collector.py
     ├── correlation.py
@@ -64,7 +65,8 @@ src/hawksift/
   when idle, `log_lines` recognizes the exact formats of sshd, the Apache/Nginx access log
   and the Apache error log (any other line has no source IP) and refuses the logs in which
   clients can write whole lines, `collector` groups suspicious lines by that IP (IPv4/IPv6),
-  `CandidateSelector` avoids resending IPs with an active block or in cooldown and
+  `attempts` turns lines into login attempts, `CandidateSelector` applies the threshold,
+  gives a person time to log in, avoids resending IPs with an active block or in cooldown and
   `Whitelist` resolves exempt IPs and CIDR ranges. `LongTermCorrelator` watches every line
   for hours (slow brute force per IP, distributed campaigns per SSH user) and
   `run_analysis_cycle` (`cycle.py`) merges its findings with the short window's, with a

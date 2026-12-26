@@ -161,7 +161,7 @@ def test_note_never_repeats_attacker_controlled_text() -> None:
 def test_invalid_user_lines_and_other_lines() -> None:
     clock = FakeClock()
     correlator = make(clock, slow_threshold=2)
-    correlator.observe("Dec  8 10:00:00 srv sshd[1]: Invalid user pi from 203.0.113.30 port 4")
+    correlator.observe("Dec  8 10:00:00 srv sshd[1]: Invalid user pi from 203.0.113.30 port 5")
     correlator.observe(failed("203.0.113.30", "pi", invalid=True))
     correlator.observe('203.0.113.31 - - [08/Dec/2026:10:00:00 +0000] "GET /x HTTP/1.1" 404 1')
     correlator.observe("sshd: Failed password for root from nowhere port 4 ssh2")
@@ -270,3 +270,115 @@ def test_cycle_without_findings_keeps_the_previous_call(tmp_path) -> None:
     run_analysis_cycle(window, selector, analyzer, make(FakeClock()))
 
     analyzer.process.assert_called_once_with({SLOW_IP: [line.strip() for line in window]})
+
+
+def test_an_attempt_that_writes_two_lines_counts_once() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for port in range(9):
+        start = "Dec  8 10:00:00 srv sshd[1]:"
+        correlator.observe(f"{start} Invalid user pi from {SLOW_IP} port {port}")
+        correlator.observe(
+            f"{start} Failed password for invalid user pi from {SLOW_IP} port {port} ssh2"
+        )
+        clock.now += 300
+    assert correlator.findings() == {}
+
+    correlator.observe(failed(SLOW_IP, "pi", invalid=True))
+    correlator.observe(failed(SLOW_IP, "pi", invalid=True))
+    assert "11 SSH authentication failures" in correlator.findings()[SLOW_IP].note
+
+
+def test_a_successful_login_forgives_the_few_failures_of_that_user() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for _ in range(8):  # an administrator who gets it wrong twice each time
+        correlator.observe(failed(SLOW_IP, "juan"))
+        correlator.observe(failed(SLOW_IP, "juan"))
+        correlator.observe(accepted(SLOW_IP, "juan"))
+        clock.now += 1200
+
+    assert correlator.findings() == {}
+
+
+def test_a_successful_login_does_not_hide_an_attack() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for _ in range(10):
+        correlator.observe(failed(SLOW_IP, "root"))
+        correlator.observe(accepted(SLOW_IP, "bob"))  # the attacker's own account
+        clock.now += 300
+    correlator.observe(accepted(SLOW_IP, "root"))  # and then guesses the password
+
+    assert set(correlator.findings()) == {SLOW_IP}
+
+
+@pytest.mark.parametrize("accounts", [["bob"], ["bob", "eve", "dan", "ana", "leo"]])
+def test_own_accounts_do_not_empty_the_evidence_of_an_attack(accounts: list[str]) -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    start = "Dec  8 10:00:00 srv sshd[1]:"
+    for _ in range(12):
+        correlator.observe(failed(SLOW_IP, "root"))
+        for user in accounts:
+            for port in range(5):
+                line = f"{start} Failed publickey for {user} from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
+                for _ in range(6):
+                    correlator.observe(line)
+        for user in accounts:
+            correlator.observe(accepted(SLOW_IP, user))
+        clock.now += 600
+
+    assert correlator.findings()[SLOW_IP].lines
+
+
+def test_wrong_keys_do_not_stop_a_login_from_forgiving() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    start = "Dec  8 10:00:00 srv sshd[1]:"
+    for _ in range(3):
+        for port in range(20):
+            correlator.observe(
+                f"{start} Failed publickey for juan from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
+            )
+        correlator.observe(accepted(SLOW_IP, "juan"))
+        clock.now += 1200
+
+    assert correlator.findings() == {}
+
+
+def test_keys_do_not_hide_the_passwords_guessed_before_a_login() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for port in range(12):
+        end = f"root from {SLOW_IP} port {port} ssh2"
+        correlator.observe(f"sshd[1]: Failed publickey for {end}: RSA SHA256:a")
+        correlator.observe(f"sshd[1]: Failed password for {end}")
+        clock.now += 300
+    correlator.observe(accepted(SLOW_IP, "root"))
+
+    assert set(correlator.findings()) == {SLOW_IP}
+
+
+def test_wrong_keys_are_not_slow_guesses() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for port in range(12):
+        correlator.observe(
+            f"sshd[1]: Failed publickey for backup from {SLOW_IP} port {port} ssh2: RSA SHA256:a"
+        )
+
+    assert correlator.findings() == {}
+
+
+def test_repeated_lines_of_a_connection_do_not_push_the_guesses_out_of_the_evidence() -> None:
+    clock = FakeClock()
+    correlator = make(clock, slow_threshold=10)
+    for port in range(100, 112):
+        correlator.observe(f"sshd[1]: Failed password for root from {SLOW_IP} port {port} ssh2")
+        for _ in range(24):
+            correlator.observe(f"sshd[1]: Invalid user adm from {SLOW_IP} port 7")
+        clock.now += 70
+
+    lines = correlator.findings()[SLOW_IP].lines
+    assert sum("Failed password" in line for line in lines) >= 10

@@ -26,11 +26,18 @@ class LineKind(Enum):
 
 @dataclass(frozen=True)
 class ParsedLine:
-    """Source IP (canonical form), kind and, for SSH authentication, the user."""
+    """Source IP (canonical form), kind and, for SSH, what tells the attempts apart.
+
+    ``port`` is the client's, which identifies the connection. ``method`` is only set in
+    failed attempts. ``times`` is how often syslog says the message was repeated.
+    """
 
     ip: str
     kind: LineKind
     user: str | None = None
+    port: str | None = None
+    method: str | None = None
+    times: int = 1
 
 
 class UnsafeLogError(RuntimeError):
@@ -42,16 +49,16 @@ _SSHD_PREFIX = re.compile(
     r"(?:(?:[A-Z][a-z]{2} +\d+ [\d:.]+|\d{4}-\d\d-\d\dT\S+) \S*[^\s:] (?:\w+\.\w+ )?)?"
     r"sshd(?:-\w+)?(?:\[\d+\])?: "
 )
-_REPEATED = re.compile(r"message repeated \d+ times: \[ (.*)\]")
+_REPEATED = re.compile(r"message repeated (\d{1,6}) times: \[ (.*)\]")
 
-_PEER = r"(?P<ip>\S+) port \d+"
+_PEER = r"(?P<ip>\S+) port (?P<port>\d+)"
 # sshd cuts the user name at the first ":". The length limit matters: sshd cuts messages at
 # 500 bytes (1024 before that) and some syslog daemons cut lines at 256, so a longer name
 # could end the line in the client's text. No Linux account has a name this long.
 _NAME = r"[^:]{0,64}"
 _USER = rf"(?:invalid user )?(?P<user>{_NAME})"
 _PREAUTH = r"(?: \[preauth\])?"
-_AUTH_METHOD = r"(?:password|publickey|keyboard-interactive\S*)"
+_AUTH_METHOD = r"(?P<method>password|publickey|keyboard-interactive\S*)"
 # With a key, sshd adds its details; a certificate's ID in them is client text.
 _KEY_DETAILS = r"(?: ssh2(?:: .*)?)?"
 
@@ -116,27 +123,35 @@ _WEB_START = re.compile(r"\[|AH\d{5}: |(?:\S+:\d+ )?\S+ - .*?\[\d{2}/[A-Z][a-z]{
 _NOT_A_MESSAGE = re.compile(r"\s|-- |$")  # journalctl indents the rest of a long message
 
 
-def _parsed(address: str | None, kind: LineKind, user: str | None = None) -> ParsedLine | None:
+def _source_ip(address: str | None) -> str | None:
     ip = normalize_ip((address or "").removeprefix("[").removesuffix("]"))
-    return None if ip is None else ParsedLine(str(ip), kind, user)
+    return None if ip is None else str(ip)
 
 
 def _parse_sshd(message: str) -> ParsedLine | None:
+    times = 1
     if repeated := _REPEATED.fullmatch(message):
-        message = repeated.group(1)
+        times, message = int(repeated.group(1)), repeated.group(2)
     for pattern, kind in _SSHD_FORMATS:
         if match := pattern.fullmatch(message):
-            return _parsed(match["ip"], kind, match.groupdict().get("user"))
+            ip = _source_ip(match["ip"])
+            if ip is None:
+                return None
+            found = match.groupdict()
+            return ParsedLine(
+                ip, kind, found.get("user"), found.get("port"), found.get("method"), times
+            )
     return None
 
 
 def _parse_web(line: str) -> ParsedLine | None:
     for pattern in (_ACCESS_WITHOUT_VHOST, _ACCESS):
         match = pattern.fullmatch(line)
-        if match and (parsed := _parsed(match["ip"], LineKind.WEB)):
-            return parsed
-    if match := _APACHE_ERROR.fullmatch(line):
-        return _parsed(match["ip"] or match["ip6"], LineKind.WEB)
+        if match and (ip := _source_ip(match["ip"])):
+            return ParsedLine(ip, LineKind.WEB)
+    match = _APACHE_ERROR.fullmatch(line)
+    if match and (ip := _source_ip(match["ip"] or match["ip6"])):
+        return ParsedLine(ip, LineKind.WEB)
     return None
 
 

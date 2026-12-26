@@ -120,8 +120,11 @@ def test_fast_brute_force_and_web_scan_are_bursts(dataset) -> None:
 
 
 def test_false_positive_traps_look_suspicious_but_are_benign(dataset) -> None:
-    """The careless user and the broken link pass the collector's threshold of 3 and are legitimate."""
-    suspicious = collect_suspicious_logs(event.line for event in dataset.events)
+    """The careless user and the broken link have 3 or more suspicious lines and are legitimate."""
+    # Without the successful logins, after which the collector leaves out the failures.
+    suspicious = collect_suspicious_logs(
+        event.line for event in dataset.events if "Accepted " not in event.line
+    )
     traps = _ips(dataset, "careless_user") + _ips(dataset, "broken_link")
 
     assert traps

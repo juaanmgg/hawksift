@@ -1,14 +1,14 @@
 {
   "detector": "heuristic",
-  "precision": 0.9388,
+  "precision": 0.9787,
   "recall": 1.0,
-  "f1": 0.9684,
-  "false_positives": 3,
-  "false_positive_rate": 0.0882,
+  "f1": 0.9892,
+  "false_positives": 1,
+  "false_positive_rate": 0.0294,
   "true_positives": 46,
   "false_negatives": 0,
-  "true_negatives": 31,
-  "analysis_cycles": 30,
+  "true_negatives": 33,
+  "analysis_cycles": 28,
   "detector_calls": 0,
   "detector_failures": 0,
   "scenarios": {
@@ -22,7 +22,7 @@
       "scenario": "careless_user",
       "malicious": false,
       "total": 2,
-      "flagged": 2
+      "flagged": 0
     },
     "distributed_attack": {
       "scenario": "distributed_attack",
@@ -62,8 +62,6 @@
     }
   },
   "false_positive_ips": [
-    "192.0.2.143",
-    "192.0.2.226",
-    "192.0.2.229"
+    "192.0.2.226"
   ]
 }

@@ -63,7 +63,8 @@ class Run:
         out.mkdir(exist_ok=True)
         for path in (self.calls, self.log, self.output):
             path.touch()
-        self.whitelist.write_text("198.51.100.0/24\n192.0.2.200\n", encoding="utf-8")
+        # As Notepad may save it: a mark before the first entry and Windows line endings.
+        self.whitelist.write_bytes(b"\xef\xbb\xbf198.51.100.0/24\r\n::ffff:192.0.2.200\r\n")
         self.env = {
             "PATH": str(self.bin),  # nothing else, so the real ufw cannot be found
             "HAWKSIFT_UFW_CALLS": str(self.calls),
@@ -89,15 +90,20 @@ class Run:
         subprocess.run([*pip, str(copy)], check=True, shell=False)
 
     def command(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [str(self.hawksift), *arguments],
-            env=self.env,
-            cwd=self.out,
-            check=False,
-            shell=False,
-            capture_output=True,
-            text=True,
-        )
+        command = [str(self.hawksift), *arguments]
+        try:
+            return subprocess.run(
+                command,
+                env=self.env,
+                cwd=self.out,
+                check=False,
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+        except subprocess.TimeoutExpired:  # it started to monitor and it should not have
+            return subprocess.CompletedProcess(command, -1, "", "")
 
     def start(self, *mode: str) -> subprocess.Popen[bytes]:
         """Starts monitoring and waits until it has opened the log."""
@@ -232,6 +238,25 @@ def check_health(run: Run) -> None:
     run.record("--help works", shown.returncode == 0 and "--auto-block" in shown.stdout)
 
 
+def check_whitelist(run: Run) -> None:
+    """HawkSift does not start to block with a whitelist that does not say what it seems."""
+    broken = {
+        "missing": None,
+        "invalid": b"my-office.example\n",
+        "UTF-16": "10.0.0.1".encode("utf-16"),
+    }
+    for name, content in broken.items():
+        path = run.out / f"whitelist-{name}.txt"
+        if content is not None:
+            path.write_bytes(content)
+        files = ("--log", str(run.log), "--db", str(run.db), "--whitelist", str(path))
+        shown = run.command(*files, "--auto-block")
+        run.record(
+            f"--auto-block does not start with a whitelist that is {name}",
+            shown.returncode == 1 and "Not starting" in shown.stderr and not run.db.exists(),
+        )
+
+
 def check_blocking(run: Run, watched: dict[str, Run]) -> None:
     """The same attack with ``--auto-block`` and, for the whole time, in the modes that watch."""
     started = [other.start(*mode.split()) for mode, other in watched.items()]
@@ -333,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             run.install()
             watch_network(run)
             check_health(run)
+            check_whitelist(run)
             check_blocking(run, watched)
             check_restart(run)
             check_benchmark(run)

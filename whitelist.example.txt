@@ -1,7 +1,7 @@
 # HawkSift whitelist
 # Copy this file to whitelist.txt and adapt it to your network.
 # One IP or CIDR range per line (IPv4 or IPv6). Empty lines and anything after
-# "#" are ignored; invalid entries produce a warning in the log.
+# "#" are ignored. With --auto-block, HawkSift does not start if a line is invalid.
 # 127.0.0.0/8 and ::1 are always included, even if they are not listed here.
 
 # Gateway / router

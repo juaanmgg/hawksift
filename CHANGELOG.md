@@ -82,6 +82,20 @@ project uses [semantic versioning](https://semver.org/).
   times" counts as 5. The defaults do not change (3 and 10); if you raised them to make up
   for the extra lines, you can lower them again.
 
+- **HawkSift does not start with a whitelist it cannot trust.** Until now a missing file or a
+  line it did not understand only left those IPs unprotected. It now stops with an error if
+  the file given with `--whitelist` does not exist, and always if it cannot be read or is not
+  in UTF-8. With `--auto-block`, also if the default `whitelist.txt` does not exist or a line
+  is not an IP or a CIDR range. Until you fix it, blocks made earlier do not expire. If you
+  block without a whitelist, create an empty one:
+
+  ```bash
+  # Before
+  sudo hawksift --log /var/log/auth.log --auto-block
+  # Now
+  touch whitelist.txt && sudo hawksift --log /var/log/auth.log --auto-block
+  ```
+
 - **The country of blocked IPs is only looked up with `--geoip`.** Until now, with
   `--auto-block`, HawkSift sent each IP to ipwhois.app right before blocking it, and nothing
   said so. It is off by default, and then the country is `Unknown`:
@@ -165,6 +179,8 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Fixed
 
+- The first entry of a whitelist saved with a byte order mark (some versions of Notepad) was
+  ignored, and an IPv4 written as `::ffff:a.b.c.d` did not protect that IPv4.
 - On Windows, monitoring a log (`hawksift --log ...`) no longer stops the program that
   writes it from rotating or deleting it: HawkSift opens it sharing the delete permission
   and detects rotation the same way as on Linux.

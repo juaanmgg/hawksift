@@ -188,6 +188,8 @@ Arguments:
 - `--campaign-min-ips`: distinct IPs failing against the same SSH user within that window
   to treat them as a distributed campaign (default: `10`).
 - `--ban-time`: block duration in hours (default: `24`).
+- `--geoip`: records the country of each blocked IP (default: off, the country is `Unknown`).
+  It sends the IP to [ipwhois.app](https://ipwhois.app), a third party, once it is blocked.
 - `--whitelist`: file of exempt IPs (default: `whitelist.txt`).
 - `--db`: path of the SQLite database (default: `threat_intel.db`).
 - `--llm`: analyzer, as `provider[:model]` (default: `heuristic`). See

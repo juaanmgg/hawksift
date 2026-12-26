@@ -12,7 +12,7 @@ flowchart LR
     Analyzer --> Domain[Domain models]
     Analyzer --> Firewall[FirewallAdapter]
     Analyzer --> Database[DatabaseManager]
-    Analyzer --> GeoIP[HTTPXGeoIPAdapter]
+    Analyzer -. only with --geoip .-> GeoIP[HTTPXGeoIPAdapter]
     Firewall --> UFW[UfwAdapter]
     Firewall --> Netsh[NetshAdapter]
     Rollback[RollbackWorker] --> Database
@@ -72,7 +72,8 @@ src/hawksift/
   `run_analysis_cycle` (`cycle.py`) merges its findings with the short window's, with a
   context note per IP; monitoring and the benchmark use that same cycle.
 - **GeoIP** (`src/hawksift/adapters/geo.py`): `HTTPXGeoIPAdapter` uses HTTPS, a timeout,
-  retries and a TTL cache.
+  retries and a TTL cache. It only exists with `--geoip`, and `SOCAnalyzer` calls it once the
+  IPs of the cycle are blocked and recorded.
 - **Benchmark** (`src/hawksift/bench`): `generator` creates labeled, reproducible synthetic
   scenarios; `evaluation` replays them through the real pipeline (simulated clock, a
   firewall that only takes notes, temporary SQLite, GeoIP without network) and computes the

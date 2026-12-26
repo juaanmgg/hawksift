@@ -82,6 +82,20 @@ project uses [semantic versioning](https://semver.org/).
   times" counts as 5. The defaults do not change (3 and 10); if you raised them to make up
   for the extra lines, you can lower them again.
 
+- **The country of blocked IPs is only looked up with `--geoip`.** Until now, with
+  `--auto-block`, HawkSift sent each IP to ipwhois.app right before blocking it, and nothing
+  said so. It is off by default, and then the country is `Unknown`:
+
+  ```bash
+  # Before (implicit)
+  sudo hawksift --log /var/log/auth.log --auto-block
+  # Now
+  sudo hawksift --log /var/log/auth.log --auto-block --geoip
+  ```
+
+  With it, HawkSift blocks first and asks later, for 10 s at most in each analysis. The
+  `IP blocked` log line no longer has the country: it goes in its own line.
+
 ### Security
 
 - The source IP is read from the exact position where sshd, Apache or Nginx writes it, and a

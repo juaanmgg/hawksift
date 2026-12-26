@@ -1,11 +1,12 @@
 """Orchestration of the LLM analysis and its heuristic fallback."""
 
 import logging
+import time
 from collections.abc import Iterable, Mapping, Sequence
 
 from hawksift.adapters.database import DatabaseManager
 from hawksift.adapters.firewall.base import FirewallAdapter
-from hawksift.adapters.geo import GeoIPProvider
+from hawksift.adapters.geo import UNKNOWN_COUNTRY, GeoIPProvider
 from hawksift.domain.models import SeverityEnum, ThreatReport
 from hawksift.domain.ports import ThreatDetector
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
@@ -13,6 +14,10 @@ from hawksift.services.sanitizer import LogSanitizer
 from hawksift.services.whitelist import IPAddress, Whitelist, normalize_ip
 
 LOGGER = logging.getLogger(__name__)
+
+# Looking up countries stops here in each cycle, so a provider that does not answer cannot
+# hold the next analysis. The countries left stay as unknown.
+LOOKUP_SECONDS = 10.0
 
 
 class SOCAnalyzer:
@@ -28,7 +33,7 @@ class SOCAnalyzer:
         sanitizer: LogSanitizer,
         database: DatabaseManager,
         firewall: FirewallAdapter,
-        geoip: GeoIPProvider,
+        geoip: GeoIPProvider | None,
         whitelist: Whitelist | Iterable[str],
         ban_time_hours: int,
         auto_block: bool = False,
@@ -89,6 +94,7 @@ class SOCAnalyzer:
         prompt injection cannot trigger arbitrary blocks.
         """
         actions: list[str] = []
+        blocked: list[str] = []
         evidence_ips = self._evidence_ips(raw_logs)
         for threat in self.analyze(raw_logs, context).threats:
             address = normalize_ip(threat.ip)
@@ -122,23 +128,37 @@ class SOCAnalyzer:
                 LOGGER.info("Simulated action", extra={"ip": ip, "type": threat.type})
                 continue
 
-            country = self.geoip.get_country(ip)
             if not self.firewall.block_ip(ip):
                 actions.append(f"Firewall error: {ip}")
                 continue
             self.database.record_threat(
                 ip,
-                country,
+                UNKNOWN_COUNTRY,
                 threat.type,
                 threat.severity.value,
                 self.ban_time_hours,
             )
-            actions.append(f"Blocked: {ip} ({country}) - {threat.type}")
+            blocked.append(ip)
+            actions.append(f"Blocked: {ip} - {threat.type}")
             LOGGER.info(
                 "IP blocked",
-                extra={"ip": ip, "country": country, "severity": threat.severity.value},
+                extra={"ip": ip, "severity": threat.severity.value},
             )
+        self._look_up_countries(blocked)
         return {"actions": actions}
+
+    def _look_up_countries(self, ips: Iterable[str]) -> None:
+        """Completes the rows of IPs that are already blocked, if GeoIP is on."""
+        if self.geoip is None:
+            return
+        deadline = time.monotonic() + LOOKUP_SECONDS
+        for ip in ips:
+            if time.monotonic() >= deadline:
+                LOGGER.warning("GeoIP is slow: some countries stay as %s", UNKNOWN_COUNTRY)
+                return
+            country = self.geoip.get_country(ip)
+            self.database.set_country(ip, country)
+            LOGGER.info("Country of the blocked IP", extra={"ip": ip, "country": country})
 
 
 AnalyzerService = SOCAnalyzer

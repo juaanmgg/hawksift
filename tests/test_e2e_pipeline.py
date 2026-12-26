@@ -52,7 +52,7 @@ def test_end_to_end_detection_persistence_and_rollback(tmp_path) -> None:
 
     result = analyzer.process({"203.0.113.50": log_path.read_text(encoding="utf-8").splitlines()})
 
-    assert result["actions"] == ["Blocked: 203.0.113.50 (ES) - SSH Brute Force"]
+    assert result["actions"] == ["Blocked: 203.0.113.50 - SSH Brute Force"]
     with database._connection() as connection:
         active = connection.execute(
             "SELECT active FROM threats WHERE ip = ?", ("203.0.113.50",)

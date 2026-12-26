@@ -123,6 +123,13 @@ class DatabaseManager:
                     ),
                 )
 
+    def set_country(self, ip: str, country: str) -> None:
+        """Completes the active row of ``ip``."""
+        with self._connection() as conn:
+            conn.execute(
+                "UPDATE threats SET country = ? WHERE ip = ? AND active = 1", (country, ip)
+            )
+
     def is_actively_blocked(self, ip: str) -> bool:
         """Tells whether the IP has an active, unexpired block."""
         try:

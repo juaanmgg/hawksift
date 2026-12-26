@@ -213,6 +213,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="threat_intel.db",
         help="path of the SQLite database (default: threat_intel.db)",
     )
+    parser.add_argument(
+        "--geoip",
+        action="store_true",
+        help="after blocking an IP, send it to ipwhois.app to record its country "
+        "(default: off, nothing is sent)",
+    )
     parser.add_argument("--ban-time", type=_positive_integer, default=24)
     parser.add_argument("--threshold", type=_positive_integer, default=3)
     parser.add_argument("--window-seconds", type=_positive_integer, default=60)
@@ -422,7 +428,7 @@ def watch_main(argv: list[str]) -> int:
 
     database = DatabaseManager(args.db)
     firewall = NetshAdapter() if os.name == "nt" else UfwAdapter()
-    geoip = HTTPXGeoIPAdapter()
+    geoip = HTTPXGeoIPAdapter() if args.geoip else None
 
     analyzer = SOCAnalyzer(
         detector,
@@ -481,7 +487,6 @@ def watch_main(argv: list[str]) -> int:
             )
         rollback.stop()
         restore_signal_handlers(previous_handlers)
-        geoip.close()
         close_detector(detector)
     return exit_code
 

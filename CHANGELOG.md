@@ -96,6 +96,20 @@ project uses [semantic versioning](https://semver.org/).
   touch whitelist.txt && sudo hawksift --log /var/log/auth.log --auto-block
   ```
 
+- **The country of blocked IPs is only looked up with `--geoip`.** Until now, with
+  `--auto-block`, HawkSift sent each IP to ipwhois.app right before blocking it, and nothing
+  said so. It is off by default, and then the country is `Unknown`:
+
+  ```bash
+  # Before (implicit)
+  sudo hawksift --log /var/log/auth.log --auto-block
+  # Now
+  sudo hawksift --log /var/log/auth.log --auto-block --geoip
+  ```
+
+  With it, HawkSift blocks first and asks later, without holding the analysis. The
+  `IP blocked` log line no longer has the country: it goes in its own line.
+
 ### Security
 
 - The source IP is read from the exact position where sshd, Apache or Nginx writes it, and a

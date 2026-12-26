@@ -4,7 +4,7 @@ Usage: python scripts/verify.py [--out DIRECTORY]
 
 It installs the package from this repository in a new virtual environment and runs the real
 ``hawksift`` command on a log that grows. The real firewall is never touched: the PATH has
-nothing but a fake ``ufw``. Linux and macOS only. Uses only the standard library.
+nothing but a fake ``ufw``, and its connections go to a proxy that only takes notes. Linux and macOS only. Uses only the standard library.
 """
 
 from __future__ import annotations
@@ -13,10 +13,12 @@ import argparse
 import os
 import shutil
 import signal
+import socketserver
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import venv
 from collections.abc import Callable
@@ -31,6 +33,7 @@ PROTECTED = ("198.51.100.7", "192.0.2.200")  # by range and by address
 INJECTED = "192.0.2.1"
 INJECTOR = "203.0.113.60"
 LAST = "203.0.113.70"
+LOCATED = "203.0.113.80"
 
 # Records each call. It fails while a file called "broken" is next to the record.
 FAKE_UFW = """#!/bin/sh
@@ -55,6 +58,7 @@ class Run:
         self.log = out / "auth.log"
         self.whitelist = out / "whitelist.txt"
         self.output = out / "hawksift.log"
+        self.connections = out / "connections.txt"
         self.results = results
         out.mkdir(exist_ok=True)
         for path in (self.calls, self.log, self.output):
@@ -178,6 +182,22 @@ class Run:
             connection.close()
 
 
+def watch_network(run: Run) -> None:
+    """Points HawkSift to a proxy that writes down who it asked for and lets nothing out."""
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self) -> None:
+            request = self.rfile.readline().decode(errors="replace").strip()
+            blocked = run.rule_calls("prepend", LOCATED) > 0
+            with run.connections.open("a", encoding="utf-8") as notes:
+                notes.write(f"{request} | {LOCATED} already blocked: {blocked}\n")
+
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    run.connections.touch()
+    run.env["ALL_PROXY"] = f"http://127.0.0.1:{server.server_address[1]}"
+
+
 def wait_until(happened: Callable[[], bool]) -> bool:
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline:
@@ -291,11 +311,19 @@ def check_blocking(run: Run, watched: dict[str, Run]) -> None:
 
 def check_restart(run: Run) -> None:
     run.expire(INJECTOR)
-    process = run.start("--auto-block")
+    run.record("nothing connects to the network", not run.connections.read_text("utf-8"))
+    process = run.start("--auto-block", "--geoip")
     undone = wait_until(lambda: run.rows(INJECTOR) == [0])
     run.record(
         "a block that expired while it was stopped is removed at the next start",
         undone and run.rule_calls("delete", INJECTOR) == 1,
+    )
+    run.attack(LOCATED)
+    asked = wait_until(lambda: "\n" in run.connections.read_text("utf-8"))
+    first = run.connections.read_text("utf-8").split("\n")[0]
+    run.record(
+        "--geoip asks ipwhois.app, and only after blocking",
+        asked and "ipwhois.app" in first and first.endswith("True") and 1 in run.rows(LOCATED),
     )
     stop(process)
 
@@ -328,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         try:
             run.install()
+            watch_network(run)
             check_health(run)
             check_whitelist(run)
             check_blocking(run, watched)

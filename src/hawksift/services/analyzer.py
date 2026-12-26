@@ -5,9 +5,10 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from hawksift.adapters.database import DatabaseManager
 from hawksift.adapters.firewall.base import FirewallAdapter
-from hawksift.adapters.geo import GeoIPProvider
+from hawksift.adapters.geo import UNKNOWN_COUNTRY, GeoIPProvider
 from hawksift.domain.models import SeverityEnum, ThreatReport
 from hawksift.domain.ports import ThreatDetector
+from hawksift.services.countries import CountryRecorder
 from hawksift.services.heuristic import HeuristicFallbackAnalyzer
 from hawksift.services.sanitizer import LogSanitizer
 from hawksift.services.whitelist import IPAddress, Whitelist, normalize_ip
@@ -28,7 +29,7 @@ class SOCAnalyzer:
         sanitizer: LogSanitizer,
         database: DatabaseManager,
         firewall: FirewallAdapter,
-        geoip: GeoIPProvider,
+        geoip: GeoIPProvider | None,
         whitelist: Whitelist | Iterable[str],
         ban_time_hours: int,
         auto_block: bool = False,
@@ -40,7 +41,7 @@ class SOCAnalyzer:
         self.sanitizer = sanitizer
         self.database = database
         self.firewall = firewall
-        self.geoip = geoip
+        self.countries = CountryRecorder(geoip, database) if geoip else None
         self.whitelist = whitelist if isinstance(whitelist, Whitelist) else Whitelist(whitelist)
         self.ban_time_hours = ban_time_hours
         self.auto_block = auto_block
@@ -89,6 +90,7 @@ class SOCAnalyzer:
         prompt injection cannot trigger arbitrary blocks.
         """
         actions: list[str] = []
+        blocked: list[str] = []
         evidence_ips = self._evidence_ips(raw_logs)
         for threat in self.analyze(raw_logs, context).threats:
             address = normalize_ip(threat.ip)
@@ -122,22 +124,24 @@ class SOCAnalyzer:
                 LOGGER.info("Simulated action", extra={"ip": ip, "type": threat.type})
                 continue
 
-            country = self.geoip.get_country(ip)
             if not self.firewall.block_ip(ip):
                 actions.append(f"Firewall error: {ip}")
                 continue
             self.database.record_threat(
                 ip,
-                country,
+                UNKNOWN_COUNTRY,
                 threat.type,
                 threat.severity.value,
                 self.ban_time_hours,
             )
-            actions.append(f"Blocked: {ip} ({country}) - {threat.type}")
+            blocked.append(ip)
+            actions.append(f"Blocked: {ip} - {threat.type}")
             LOGGER.info(
                 "IP blocked",
-                extra={"ip": ip, "country": country, "severity": threat.severity.value},
+                extra={"ip": ip, "severity": threat.severity.value},
             )
+        if self.countries and blocked:
+            self.countries.add(blocked)
         return {"actions": actions}
 
 

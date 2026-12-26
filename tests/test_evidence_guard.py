@@ -78,7 +78,7 @@ def test_llm_ip_in_evidence_is_still_blocked_alongside_discarded_ones() -> None:
     firewall.block_ip.assert_called_once_with("203.0.113.5")
     assert result["actions"] == [
         "Discarded (not in the evidence): 10.0.0.1",
-        "Blocked: 203.0.113.5 (ES) - Brute Force",
+        "Blocked: 203.0.113.5 - Brute Force",
     ]
 
 

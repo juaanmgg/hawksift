@@ -253,13 +253,17 @@ You don't need a powerful machine. Tiers by hardware, with the
 | Tier | `--llm` | Memory (RAM or VRAM) | Precision | Recall | False positives |
 | --- | --- | --- | --- | --- | --- |
 | No LLM | `heuristic` | None | 97.9 % | 100 % | 1 |
-| Minimum | `ollama:phi4-mini` | ~3 GB, works without a GPU | 95.8 % | 100 % | 2 |
-| Recommended | `ollama:qwen3:8b` | ~6 GB, better with a GPU | 95.8 % | 100 % | 2 |
+| Minimum | `ollama:phi4-mini` | ~3 GB, works without a GPU | 100 % | 100 % | 0 |
+| Recommended | `ollama:qwen3:8b` | ~6 GB, better with a GPU | 100 % | 100 % | 0 |
 
-With `phi4-mini` on CPU (i7-13700H, no GPU) each answer takes about 7 s; on a VPS with
-2 vCPUs it will be quite a bit slower, but the analysis does not block monitoring.
-The LLM figures were measured before HawkSift counted attempts instead of lines.
-`qwen3:8b` reasons before answering and takes about 15 s per call even on an RTX 4070.
+On an RTX 4070 Laptop, `phi4-mini` takes 1 to 2 s per answer and `qwen3:8b`, which reasons
+before answering, 10 to 16 s. Without a GPU `phi4-mini` is slower (about 7 s per answer on an
+i7-13700H, measured with an earlier version), and on a VPS with 2 vCPUs quite a bit more, but
+the analysis does not block monitoring.
+
+The first answer of a model that was just downloaded can take longer than `--llm-timeout`; the
+heuristic engine decides meanwhile. Load the model beforehand to avoid it:
+`ollama run qwen3:8b "hi"`.
 
 Every provider, Groq included, uses the same adapter: `POST /chat/completions` with a JSON
 schema `response_format`, and the response is validated with Pydantic. If the URL is not on
@@ -374,52 +378,25 @@ Recall goes from 9 % to 100 % and precision from 57 % to 98 %. The false positiv
 visitor who follows several broken links. With seeds 1, 7, 99 and 123, recall is also 100 %
 and precision is between 95.8 % and 97.9 %, with one or two false positives, all web visitors.
 
-With a local LLM on the same dataset:
+With the two recommended local models on the same dataset (0.4.0, Ollama 0.40.26, RTX 4070
+Laptop with 8 GB), two runs each:
 
-| Analyzer | Precision | Recall | F1 | False positives | LLM calls | Failures |
-| --- | --- | --- | --- | --- | --- | --- |
-| `heuristic` (0.3) | 57.1 % | 8.7 % | 15.1 % | 3 | 0 | 0 |
-| `lmstudio:qwen3-4b-instruct-2507-mlx` (0.3, MacBook Air 8 GB) | 100 % | 8.7 % | 16.0 % | 0 | 11 | 0 |
-| `heuristic` (0.4) | 97.9 % | 100 % | 98.9 % | 1 | 0 | 0 |
-| `ollama:qwen3:4b-instruct` (0.4, RTX 4070) | 95.5 % | 91.3 % | 93.3 % | 2 | 31 | 6 |
-| `ollama:qwen3:8b` (0.4, RTX 4070, Spanish prompt) | 97.9 % | 100 % | 98.9 % | 1 | 31 | 0 |
-| `ollama:qwen3:8b` (0.4, RTX 4070, English prompt) | 95.8 % | 100 % | 97.9 % | 2 | 30 | 0 |
-| `ollama:phi4-mini` (0.4, RTX 4070, English prompt) | 95.8 % | 100 % | 97.9 % | 2 | 31 | 0 |
-| `ollama:phi4-mini` (0.4, RTX 4070) | 95.8 % | 100 % | 97.9 % | 2 | 30 | 0 |
-| `ollama:phi4-mini` (0.4, CPU only) | 95.8 % | 100 % | 97.9 % | 2 | 31 | 0 |
-| `ollama:qwen3.5:4b` (0.4, RTX 4070) | 95.8 % | 100 % | 97.9 % | 2 | 30 | 1 |
-| `ollama:gemma3:4b` (0.4, RTX 4070) | 95.7 % | 97.8 % | 96.8 % | 2 | 30 | 0 |
-| `ollama:llama3.2:3b` (0.4, RTX 4070) | 100 % | 91.3 % | 95.5 % | 0 | 32 | 0 |
-| `ollama:llama3.2:3b` (0.4, RTX 4070, English prompt) | 94.1 % | 69.6 % | 80.0 % | 2 | 32 | 0 |
-| `ollama:gemma3:1b` (0.4, RTX 4070) | 94.6 % | 76.1 % | 84.3 % | 2 | 31 | 0 |
-| `ollama:qwen2.5:3b` (0.4, RTX 4070) | 100 % | 13.0 % | 23.1 % | 0 | 34 | 0 |
+| Analyzer | Precision | Recall | F1 | False positives | LLM calls | Failures | Time |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `heuristic` | 97.9 % | 100 % | 98.9 % | 1 | 0 | 0 | 4 s |
+| `ollama:qwen3:8b`, first run | 100 % | 100 % | 100 % | 0 | 28 | 1 | 461 s |
+| `ollama:qwen3:8b`, second run | 100 % | 100 % | 100 % | 0 | 28 | 0 | 276 s |
+| `ollama:phi4-mini`, first run | 100 % | 100 % | 100 % | 0 | 29 | 0 | 53 s |
+| `ollama:phi4-mini`, second run | 100 % | 100 % | 100 % | 0 | 29 | 0 | 34 s |
 
-The LLM rows were measured before HawkSift counted attempts instead of lines and waited for
-a successful login. That now happens before the LLM sees anything, so they need measuring
-again.
+The failure was the first call after downloading the model: it timed out while Ollama loaded
+it, and the heuristic engine decided that cycle.
 
-Rows marked "English prompt" were measured after the data contract moved to English; the
-rest used the earlier Spanish system prompt. With the English prompt, `qwen3:8b` keeps
-100 % recall and no failures and flags one more legitimate IP (both users who get their
-password wrong); `phi4-mini` gives exactly the same figures as before. `llama3.2:3b` gets
-clearly worse (recall 91.3 % → 69.6 %: it misses 12 campaign IPs and both web scans), so
-it is no longer a recommended option.
-
-In 0.3 the LLM removed the false positives but did not see the slow or distributed
-attacks, because they never reached it. In 0.4 they do, with a context note that lets it
-judge IPs with only one or two lines. The 4B model mistyped the IP in 6 of 31 answers
-(`203.0._113.207`), which the adapter rejects and where the heuristic engine decides.
-Qwen3 8B fails none, detects every attack and leaves a single false positive (one of the
-two users who get their password wrong). It takes about 15 s per call because it reasons
-before answering; the full benchmark, about 7 minutes.
-
-The 3–4B models without reasoning run the benchmark in under a minute with a GPU
-(`phi4-mini` in about 3.5 minutes on CPU only) and come close: `phi4-mini` detects
-everything with one more false positive than the 8B. `qwen3.5:4b` scores the same but
-takes 16 minutes because it reasons. `qwen2.5:3b` almost never flags anything. With 80
-IPs, a difference of one false positive is within the noise: what raises recall the most is
-the long correlation, not the model size. Figures for the same model can vary somewhat
-between GPU and CPU (`llama3.2:3b` dropped to 82.6 % recall on CPU).
+Both models leave out the visitor with broken links, the only false positive of the heuristic
+engine. This is one small synthetic dataset, written by the same project: it shows that
+nothing gets worse between versions, not that a real server will see 100 %. Most of the
+recall comes from the long correlation, which runs before any LLM. Other models have not been
+measured with this version.
 
 CI runs `evaluate --baseline bench/baseline.json` and fails if any figure gets worse. If a
 change improves them, update the baseline in the same PR so the diff shows it:

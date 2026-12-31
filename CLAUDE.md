@@ -102,12 +102,6 @@ A task is done when:
 - Using the product to verify a change: skill `verify-hawksift`.
 - E2E test in a VM: skill `e2e-vm-test`.
 
-## Known risks
-
-- A signal between `block_ip` and `record_threat` can leave a UFW rule with no row in
-  the DB. Low priority; possible reconciliation at startup. Do not fix it in passing: flag
-  it.
-
 ## Final report
 
 End every task with a short report: branch and commits; what changed and why; the

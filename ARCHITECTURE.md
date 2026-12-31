@@ -62,7 +62,8 @@ src/hawksift/
 - **Services** (`src/hawksift/services`): `SOCAnalyzer` coordinates sanitization
   (`LogSanitizer`), structured detection (`OpenAICompatibleDetector`) and
   `HeuristicFallbackAnalyzer`; `LogTailer` and `RollbackWorker` isolate the I/O and
-  rollback loops. `WindowMonitor` keeps the sliding window and triggers the analysis also
+  rollback loops. The analyzer writes the row of a block before touching the firewall, with
+  a short expiry that it extends afterwards, so the rollback undoes whatever is cut halfway. `WindowMonitor` keeps the sliding window and triggers the analysis also
   when idle, `log_lines` recognizes the exact formats of sshd, the Apache/Nginx access log
   and the Apache error log (any other line has no source IP) and refuses the logs in which
   clients can write whole lines, `collector` groups suspicious lines by that IP (IPv4/IPv6),

@@ -40,7 +40,10 @@ def _analyzer(
         detector=detector,
         fallback=fallback or HeuristicFallbackAnalyzer(),  # type: ignore[arg-type]
         sanitizer=LogSanitizer(),
-        database=MagicMock(),
+        database=MagicMock(
+            is_actively_blocked=MagicMock(return_value=False),
+            record_threat=MagicMock(return_value=False),
+        ),
         firewall=firewall,
         geoip=geoip,
         whitelist=whitelist if whitelist is not None else set(),  # type: ignore[arg-type]

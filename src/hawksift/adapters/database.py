@@ -91,8 +91,9 @@ class DatabaseManager:
         return datetime.now(timezone.utc)
 
     def record_threat(
-        self, ip: str, country: str, threat_type: str, severity: str, ban_time_hours: int
-    ) -> None:
+        self, ip: str, country: str, threat_type: str, severity: str, ban_time_hours: float
+    ) -> bool:
+        """Writes the active row of a block; ``False`` if there was one and it was renewed."""
         detected_at = self._now_utc()
         expires_at = detected_at + timedelta(hours=ban_time_hours)
         with self._connection() as conn:
@@ -122,6 +123,21 @@ class DatabaseManager:
                         expires_at.isoformat(),
                     ),
                 )
+        return not updated
+
+    def forget_block(self, ip: str) -> None:
+        """Deletes the active row of a block that did not happen."""
+        with self._connection() as conn:
+            conn.execute("DELETE FROM threats WHERE ip = ? AND active = 1", (ip,))
+
+    def set_expiry(self, ip: str, hours: float) -> None:
+        """Makes the active row of ``ip`` expire ``hours`` from now."""
+        expires_at = self._now_utc() + timedelta(hours=hours)
+        with self._connection() as conn:
+            conn.execute(
+                "UPDATE threats SET expires_at = ? WHERE ip = ? AND active = 1",
+                (expires_at.isoformat(), ip),
+            )
 
     def set_country(self, ip: str, country: str) -> None:
         """Completes the active row of ``ip``."""
@@ -158,9 +174,11 @@ class DatabaseManager:
             )
             return [row[0] for row in cursor.fetchall()]
 
-    def mark_unblocked(self, ip: str) -> None:
+    def mark_unblocked(self, ip: str) -> bool:
+        """``False`` if there was no expired row: ``ip`` was blocked again meanwhile."""
         with self._connection() as conn:
-            conn.execute(
+            updated = conn.execute(
                 "UPDATE threats SET active = 0 WHERE ip = ? AND active = 1 AND expires_at <= ?",
                 (ip, self._now_utc().isoformat()),
-            )
+            ).rowcount
+        return updated > 0

@@ -74,7 +74,8 @@ Keeping collection, analysis and execution separate makes the flow easy to test 
 
 - Monitoring of sshd logs (syslog or journal), Apache and Nginx access logs (including
   403/404) and Apache error logs, with IPv4 and IPv6 (IPv4 only in Apache error logs, which
-  the heuristic engine does not recognize: they need an LLM). Lines in any other format are not used, because the IP in them cannot be trusted: access logs
+  the heuristic engine does not recognize: they need an LLM). Lines
+  in any other format are not used, because the IP in them cannot be trusted: access logs
   must start with the client's address, and sshd must log to syslog or the journal itself
   (its default, without `-e` or `-E`; HawkSift cannot notice `-e` when systemd sends that
   output to the journal).

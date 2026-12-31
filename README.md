@@ -42,7 +42,7 @@ sudo systemctl enable --now hawksift
 journalctl -u hawksift -f                # what it detects, and why
 ```
 
-The unit ([packaging/systemd/hawksift.service](packaging/systemd/hawksift.service)) reads
+The unit ([packaging/systemd/hawksift.service](https://github.com/juaanmgg/hawksift/blob/main/packaging/systemd/hawksift.service)) reads
 the `ssh` unit of the journal (`sshd` on RHEL, Fedora and Arch), keeps its database in
 `/var/lib/hawksift` and its whitelist in `/etc/hawksift`. Edit `ExecStart` to add
 `--auto-block`, a `--min-severity` or an LLM (`--llm ollama:phi4-mini`), then
@@ -73,8 +73,8 @@ Keeping collection, analysis and execution separate makes the flow easy to test 
 ## Features
 
 - Monitoring of sshd logs (syslog or journal), Apache and Nginx access logs (including
-  403/404) and Apache error logs, with IPv4 and IPv6 (IPv4 only in Apache error logs). Lines
-  in any other format are not used, because the IP in them cannot be trusted: access logs
+  403/404) and Apache error logs, with IPv4 and IPv6 (IPv4 only in Apache error logs, which
+  the heuristic engine does not recognize: they need an LLM). Lines in any other format are not used, because the IP in them cannot be trusted: access logs
   must start with the client's address, and sshd must log to syslog or the journal itself
   (its default, without `-e` or `-E`; HawkSift cannot notice `-e` when systemd sends that
   output to the journal).
@@ -91,7 +91,7 @@ Keeping collection, analysis and execution separate makes the flow easy to test 
 
 > **Demo:** SQLite database after a honeypot deployment on Azure capturing real attacks.
 >
-> ![Real attacks captured on Azure](threat_intel_screenshot.png)
+> ![Real attacks captured on Azure](https://raw.githubusercontent.com/juaanmgg/hawksift/main/threat_intel_screenshot.png)
 
 ---
 
@@ -226,7 +226,7 @@ HawkSift restarts, the counts start from zero.
 
 The entry point is the `hawksift` command (equivalent to `python -m hawksift.cli`). Up to
 0.3.0 the package was called `ai_soc`. Since version 0.2.0 `soc_agent.py` no longer exists
-(see the [CHANGELOG](CHANGELOG.md)).
+(see the [CHANGELOG](https://github.com/juaanmgg/hawksift/blob/main/CHANGELOG.md)).
 
 ### Choosing the LLM
 
@@ -295,12 +295,14 @@ Run the analyzer (with `--llm groq`, also pass `-e GROQ_API_KEY=...`; never bake
 into the image):
 
 ```bash
-docker run --cap-drop=ALL --cap-add=NET_ADMIN --network host \
+docker run --cap-drop=ALL --cap-add=NET_ADMIN --cap-add=DAC_OVERRIDE --network host \
   -v /var/log/auth.log:/app/auth.log:ro \
   -v "$(pwd)/whitelist.txt:/app/whitelist.txt:ro" \
   -v "$(pwd)/data:/app/data" \
   hawksift --log /app/auth.log --whitelist /app/whitelist.txt --db /app/data/threat_intel.db
 ```
+
+`DAC_OVERRIDE` lets it read the log, which belongs to another user, and write in `data/`.
 
 Check the image with `docker run --rm hawksift --help`.
 
@@ -321,7 +323,7 @@ The suite requires at least 90% coverage. The tests mock the LLM, geolocation an
 firewall commands; they need neither an API key nor changes to the real firewall.
 
 The modular architecture and the data contracts are described in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+[ARCHITECTURE.md](https://github.com/juaanmgg/hawksift/blob/main/ARCHITECTURE.md).
 
 The modular CLI supports structured logging:
 

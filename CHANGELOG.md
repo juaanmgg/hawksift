@@ -24,7 +24,8 @@ project uses [semantic versioning](https://semver.org/).
 - **The default analyzer is now the heuristic engine** (`--llm heuristic`), not Groq.
   HawkSift starts without a key or network and no log leaves the machine unless you choose
   an LLM. In the benchmark (seed 42) the heuristic engine detects every attack (100 %
-  recall, 97.9 % precision). If you used Groq, ask for it explicitly:
+  recall, 97.9 % precision). It does not recognize the messages of the Apache **error** log:
+  for that log you need an LLM. If you used Groq, ask for it explicitly:
 
   ```bash
   # Before (Groq was implicit)

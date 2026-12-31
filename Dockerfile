@@ -21,7 +21,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 WORKDIR /app
 
-# Run with --cap-drop=ALL --cap-add=NET_ADMIN for least privilege.
+# Run with --cap-drop=ALL --cap-add=NET_ADMIN --cap-add=DAC_OVERRIDE for least privilege.
 # Install UFW for the Linux firewall
 RUN apt-get update && apt-get install -y ufw iproute2 && rm -rf /var/lib/apt/lists/*
 

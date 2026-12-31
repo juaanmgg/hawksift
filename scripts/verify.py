@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import signal
 import socketserver
@@ -315,6 +316,13 @@ def check_blocking(run: Run, watched: dict[str, Run]) -> None:
     for mode, other in watched.items():
         name = mode or "no option"
         run.record(f"{name}: reports the attack", "Simulated action" in other.printed())
+        run.record(
+            f"{name}: says which IP and why",
+            re.search(
+                rf"Simulated action: ip={ATTACKER} type=.+ severity=.+ reason=", other.printed()
+            )
+            is not None,
+        )
         quiet = not (other.ufw() or other.touched(ATTACKER))
         run.record(f"{name}: does not call ufw or save a row", quiet)
     run.record("nothing stopped by itself", all(one.poll() is None for one in started))

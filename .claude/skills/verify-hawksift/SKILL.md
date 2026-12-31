@@ -27,7 +27,7 @@ the output says `Monitoring log file`, and it waits for that by itself.
 | --- | --- | --- |
 | Detect and block | `hawksift --log FILE --auto-block` | One `prepend deny from IP` call and one row with `active = 1` |
 | Not blocking the wrong IP | `--whitelist FILE`; an IP written in a user name | No call and no row for that IP; with `--auto-block`, it does not start if the file is missing or wrong |
-| Watch without blocking | No option, or `--dry-run` | `Simulated action` in the output, no calls and no rows |
+| Watch without blocking | No option, or `--dry-run` | `Simulated action` in the output with the IP and the reason, no calls and no rows |
 | Nothing leaves the machine | No option; `--geoip` to allow it | `connections.txt` is empty without it; with it, ipwhois.app only after the block |
 | Undo | The block expires, with HawkSift running or stopped | 24 h of ban; then one `delete deny from IP` call and `active = 0` |
 | Measure | `hawksift evaluate` | No figure worse than `bench/baseline.json` |

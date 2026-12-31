@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +31,28 @@ class JSONFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
+class TextFormatter(logging.Formatter):
+    """Plain text that also says which IP a message is about, and why."""
+
+    # Only these: other extra values may hold what must not be logged, like a provider's error.
+    _shown = ("ip", "type", "severity", "min_severity", "country", "reason")
+    _max_length = 300
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        fields = [
+            f"{name}={self._safe(record.__dict__[name])}"
+            for name in self._shown
+            if name in record.__dict__
+        ]
+        text = super().formatMessage(record)
+        return f"{text}: {' '.join(fields)}" if fields else text
+
+    def _safe(self, value: object) -> str:
+        """The value may come from an LLM or a third party: it cannot forge or split a line."""
+        text = str(value)[: self._max_length]
+        return text if re.fullmatch(r"[A-Za-z0-9.:/_-]+", text) else json.dumps(text)
+
+
 def setup_logging(level: str = "INFO", json_format: bool = False) -> None:
     """Configures the root logger idempotently."""
     numeric_level = getattr(logging, level.upper(), None)
@@ -42,7 +65,7 @@ def setup_logging(level: str = "INFO", json_format: bool = False) -> None:
     handler.setFormatter(
         JSONFormatter()
         if json_format
-        else logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        else TextFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     )
     for existing in root.handlers[:]:
         root.removeHandler(existing)

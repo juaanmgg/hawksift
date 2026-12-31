@@ -78,9 +78,15 @@ class SOCAnalyzer:
         return self.fallback.analyze(raw_logs)
 
     @staticmethod
-    def _evidence_ips(raw_logs: Mapping[str, Sequence[str]]) -> set[IPAddress]:
-        """Normalized IPs present as keys of the evidence."""
-        return {address for key in raw_logs if (address := normalize_ip(key)) is not None}
+    def _reasons(
+        raw_logs: Mapping[str, Sequence[str]], context: Mapping[str, str]
+    ) -> dict[IPAddress, str]:
+        """Why each IP of the evidence was analyzed. Only counts, never text of the log."""
+        return {
+            address: context.get(key) or f"{len(lines)} suspicious lines in the log"
+            for key, lines in raw_logs.items()
+            if (address := normalize_ip(key)) is not None
+        }
 
     def process(
         self,
@@ -95,10 +101,10 @@ class SOCAnalyzer:
         """
         actions: list[str] = []
         blocked: list[str] = []
-        evidence_ips = self._evidence_ips(raw_logs)
+        reasons = self._reasons(raw_logs, context or {})
         for threat in self.analyze(raw_logs, context).threats:
             address = normalize_ip(threat.ip)
-            if address is None or address not in evidence_ips:
+            if address is None or address not in reasons:
                 actions.append(f"Discarded (not in the evidence): {threat.ip}")
                 LOGGER.warning(
                     "IP proposed by the analyzer discarded: it is not in the evidence",
@@ -106,6 +112,7 @@ class SOCAnalyzer:
                 )
                 continue
             ip = str(address)
+            reason = reasons[address]
             if ip in self.whitelist:
                 actions.append(f"Ignored (whitelist): {ip}")
                 continue
@@ -118,14 +125,16 @@ class SOCAnalyzer:
                     "Threat below the minimum severity",
                     extra={
                         "ip": ip,
+                        "type": threat.type,
                         "severity": threat.severity.value,
                         "min_severity": self.min_severity.value,
+                        "reason": reason,
                     },
                 )
                 continue
             if self.dry_run or not self.auto_block:
                 actions.append(f"Simulated: {ip} - {threat.type}")
-                LOGGER.info("Simulated action", extra={"ip": ip, "type": threat.type})
+                LOGGER.info("Simulated action", extra=self._details(ip, threat, reason))
                 continue
 
             if self.database.is_actively_blocked(ip):  # twice in the report, for example
@@ -133,16 +142,23 @@ class SOCAnalyzer:
                 continue
             if not self._block(ip, threat):
                 actions.append(f"Firewall error: {ip}")
+                LOGGER.error("Could not block the IP", extra=self._details(ip, threat, reason))
                 continue
             blocked.append(ip)
             actions.append(f"Blocked: {ip} - {threat.type}")
-            LOGGER.info(
-                "IP blocked",
-                extra={"ip": ip, "severity": threat.severity.value},
-            )
+            LOGGER.info("IP blocked", extra=self._details(ip, threat, reason))
         if self.countries and blocked:
             self.countries.add(blocked)
         return {"actions": actions}
+
+    @staticmethod
+    def _details(ip: str, threat: ThreatItem, reason: str) -> dict[str, str]:
+        return {
+            "ip": ip,
+            "type": threat.type,
+            "severity": threat.severity.value,
+            "reason": reason,
+        }
 
     def _block(self, ip: str, threat: ThreatItem) -> bool:
         """Blocks ``ip`` so that, wherever it is cut, a rule always has a row that undoes it."""

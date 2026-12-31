@@ -179,6 +179,9 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Fixed
 
+- Without `--json-logs`, the log said `Simulated action` or `IP blocked` without the IP or the
+  type of attack. It now adds the IP, the type, the severity and the reason, also for threats
+  below `--min-severity`, for the country and for blocks that the firewall refuses.
 - If HawkSift was cut while it blocked an IP, or could not write to its database, the
   firewall rule could stay forever. It now records the block first, for 2 minutes, and
   extends it when the firewall confirms; whatever is left halfway expires and is

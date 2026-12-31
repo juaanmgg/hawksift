@@ -27,7 +27,7 @@ pipx run --spec https://github.com/juaanmgg/hawksift/archive/refs/heads/main.zip
 ```
 
 Protect a Linux server (Debian, Ubuntu, RHEL...) as a systemd service. It starts in
-simulation mode: it reports and records, but does not touch the firewall until you add
+simulation mode: it reports in its log, but does not touch the firewall until you add
 `--auto-block`:
 
 ```bash
@@ -202,7 +202,7 @@ Arguments:
 - `--llm-url`, `--llm-key`, `--llm-timeout`: base URL, key (or `LLM_API_KEY`) and timeout
   in seconds for OpenAI-compatible providers.
 - `--min-severity`: minimum severity to block: `Low`, `Medium`, `High` or `Critical`
-  (default: `Medium`). Threats below it are recorded as ignored. The Spanish values used
+  (default: `Medium`). Threats below it only appear in the log. The Spanish values used
   up to 0.3 (`Baja`, `Media`, `Alta`, `Crítica`) still work, with a warning, until 0.5.
 - `--auto-block`: allows real blocks; off by default.
 - `--dry-run`: shows the actions without running them.

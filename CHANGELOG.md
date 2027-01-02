@@ -6,6 +6,8 @@ project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0]
+
 ### ⚠️ Breaking changes
 
 - **Only lines in formats HawkSift knows are analyzed**: sshd through syslog or the
